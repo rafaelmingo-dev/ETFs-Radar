@@ -1,0 +1,29 @@
+ETAPA 1 — PRONTA
+
+A pasta contém:
+- app.py
+- requirements.txt
+- .streamlit/config.toml
+- README.md
+- .gitignore
+
+ETAPA 2 — CRIAR CONTA E REPOSITÓRIO NO GITHUB
+
+1. Acesse o GitHub.
+2. Clique em Sign up.
+3. Crie a conta e confirme o e-mail.
+4. Clique em + e depois New repository.
+5. Nome: garch-radar-brasil
+6. Escolha Private ou Public.
+7. Clique em Create repository.
+8. Extraia o ZIP recebido.
+9. Faça upload de todos os arquivos e preserve a pasta .streamlit.
+10. Clique em Commit changes.
+
+A estrutura final precisa ser:
+
+.streamlit/config.toml
+.gitignore
+README.md
+app.py
+requirements.txt

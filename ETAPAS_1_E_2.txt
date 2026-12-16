@@ -1,0 +1,7 @@
+ETAPA 1 — ARQUIVOS PRONTOS
+Extraia o ZIP. Preserve todos os arquivos, inclusive radar_core.py e .streamlit/config.toml.
+ETAPA 2 — GITHUB
+Crie um repositório novo ou atualize o repositório de ETFs existente. Faça upload dos arquivos extraídos na raiz. Confirme Commit changes.
+ETAPA 3 — STREAMLIT
+Repository: seu repositório; Branch: main; Main file path: app.py; Python: 3.12.
+Confira Diagnóstico completo dos 18 ativos após a primeira atualização.

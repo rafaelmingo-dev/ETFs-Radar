@@ -1,0 +1,16 @@
+test_ancora (test_radar.TestRadar.test_ancora) ... ok
+test_bandas_dinamicas (test_radar.TestRadar.test_bandas_dinamicas) ... ok
+test_bandas_fixas (test_radar.TestRadar.test_bandas_fixas) ... ok
+test_constante (test_radar.TestRadar.test_constante) ... ok
+test_cotahist (test_radar.TestRadar.test_cotahist) ... ok
+test_curto (test_radar.TestRadar.test_curto) ... ok
+test_ewma (test_radar.TestRadar.test_ewma) ... ok
+test_fallback_convergencia (test_radar.TestRadar.test_fallback_convergencia) ... ok
+test_ohlc (test_radar.TestRadar.test_ohlc) ... ok
+test_retorno (test_radar.TestRadar.test_retorno) ... ok
+test_universo (test_radar.TestRadar.test_universo) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.056s
+
+OK

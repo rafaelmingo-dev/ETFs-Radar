@@ -140,8 +140,17 @@ def parse_cotahist(conteudo, codigos):
 
 def baixar_cotahist(ano,codigos):
     url=f'https://bvmf.bmfbovespa.com.br/InstDados/SerHist/COTAHIST_A{ano}.ZIP'
-    r=requests.get(url,timeout=(8,45)); r.raise_for_status()
-    return parse_cotahist(r.content,codigos)
+    erros=[]
+    for tentativa in range(2):
+        try:
+            with requests.get(url,timeout=(8,45),stream=True) as r:
+                r.raise_for_status(); buf=io.BytesIO()
+                for chunk in r.iter_content(chunk_size=1024*1024):
+                    buf.write(chunk)
+                    if buf.tell()>600*1024**2:raise ValueError('Arquivo B3 excede limite de 600 MB')
+            return parse_cotahist(buf.getvalue(),codigos)
+        except (requests.RequestException,zipfile.BadZipFile,OSError,ValueError) as e:erros.append(str(e))
+    raise ValueError('COTAHIST: duas tentativas falharam: '+ ' | '.join(erros))
 
 
 def baixar_selic(inicio,fim):

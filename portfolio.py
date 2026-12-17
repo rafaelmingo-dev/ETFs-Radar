@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 import numpy as np
 import pandas as pd
-from data_sources import bloco_contiguo,base_ajustada,sessoes
+from data_sources import bloco_contiguo,base_ajustada,sessoes,verificar_eventos
 GRUPOS={'LFTS11':'Selic','LLFT11':'Selic','LFTB11':'RF mista','LIQB11':'RF mista','B5P211':'IPCA+','PACC11':'IPCA+','IRFM11':'Prefixado','DOLL39':'RF exterior curta','USDB11':'RF exterior','DOLA11':'Dólar','GOLD11':'Ouro','GLDX11':'Ouro','IVVB11':'S&P 500','GPUS11':'S&P 500','NASD11':'Nasdaq','WRLD11':'Global','VWRA11':'Global','MUND11':'Global'}
 
 def adequacao(ticker,anos,perda):
@@ -35,7 +35,9 @@ def risco_carteira(hist,pesos,hoje):
         if w<=0:continue
         d=hist[t].loc[hist[t].index<pd.Timestamp(hoje)]
         if d.empty:raise ValueError(f'Sem histórico: {t}')
-        s,base=base_ajustada(bloco_contiguo(d));series[t]=s; bases[t]=base
+        d=bloco_contiguo(d)
+        if verificar_eventos(d,t):raise ValueError(f"Salto econômico a verificar: {t}")
+        s,base=base_ajustada(d);series[t]=s; bases[t]=base
     if not series:raise ValueError('Sem ativos')
     s=pd.concat(series,axis=1,join='inner').dropna().tail(253)
     if len(s)<61:raise ValueError('Menos de 60 retornos em sessões comuns consecutivas')

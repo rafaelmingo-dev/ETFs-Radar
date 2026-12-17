@@ -8,6 +8,12 @@ import requests
 def ir_regressivo(dias):
     return .225 if dias<=180 else .20 if dias<=360 else .175 if dias<=720 else .15
 
+def ir_lci_lca(data_aplicacao):
+    """PF: Lei 15.588/2026, arts. 36, 38, 40 IV. Nova emissão/integralização.
+    Títulos de 2026 mantêm regra anterior; aquisição secundária exige verificar emissão.
+    """
+    return .05 if pd.Timestamp(data_aplicacao)>=pd.Timestamp('2027-01-01') else 0.
+
 def cdi_real(inicio,fim):
     """BCB SGS 12 CDI diário % a.d.; intervalos <=4 anos."""
     inicio=pd.Timestamp(inicio);fim=pd.Timestamp(fim); partes=[]

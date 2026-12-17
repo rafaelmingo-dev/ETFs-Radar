@@ -7,7 +7,7 @@ from pathlib import Path
 import pandas as pd
 import numpy as np
 import requests
-from data_sources import liquidez, bloco_contiguo, base_ajustada
+from data_sources import liquidez, bloco_contiguo, base_ajustada, qualidade_historico
 from etf_scoring import componentes_objetivos,quality_score,fin
 
 # Registro de características verificadas nas páginas das gestoras/B3; data de consulta, não competência financeira.
@@ -112,6 +112,9 @@ def analisar(ticker,hist,hoje,evidencias=None,b3=None):
     indice,alvo,url,taxa,ir,politica=REGISTRO[ticker]; ev=(evidencias or {}).get(ticker,{})
     get=lambda k:ev.get(k,{}).get('valor')
     m=metricas_mercado(hist,hoje); b3=b3 or {}
+    qhist=qualidade_historico(hist,hoje,ticker)
+    if qhist.get('eventos_bloco') or not qhist.get('apto'):
+        m.update(vol=None,drawdown=None,retorno=None)
     # PL B3 sem competência explícita aparece como consulta, não alimenta nota oficial.
     pl=get('pl_brl'); tg=get('taxa_global_pct'); te=get('tracking_error_pct'); idade=get('idade_anos')
     nav=get('nav_brl'); agio=None
@@ -122,7 +125,7 @@ def analisar(ticker,hist,hoje,evidencias=None,b3=None):
     for k in RUBRICAS:comps[k]=get(k)
     q=quality_score(comps)
     return dict(Ativo=ticker,Indice=indice,Subjacente=alvo or None,Fonte=url,Consulta=CONSULTA,
-        **{'Administração % a.a. (documental)':taxa,'Taxa global % a.a.':tg,'PL R$ (evidência)':pl,'PL B3 (data-base não confirmada)':b3.get('pl_brl'),
+        **{'Administração % a.a. (documental)':get('taxa_adm_pct') if get('taxa_adm_pct') is not None else taxa,'Situação CVM':get('situacao_cvm'),'Idade documental anos':idade,'Cobertura histórico':qhist.get('cobertura'),'Retornos consecutivos':qhist.get('continuos',0),'Eventos a verificar':str(qhist.get('eventos_bloco',[])),'Histórico apto':qhist.get('apto',False),'Taxa global % a.a.':tg,'PL R$ (evidência)':pl,'PL B3 (data-base não confirmada)':b3.get('pl_brl'),
            'Giro mediano R$':m['volume'],'Giro fonte':m['metodo'],'Cobertura giro':m.get('cobertura'),'Giro médio B3 6m R$':b3.get('volume_b3_6m'),
            'Vol anualizada %':m['vol'],'Drawdown %':m['drawdown'],'Retorno observado %':m['retorno'],'n retornos':m['n_ret'],'Base retorno':m['base'],
            'Anos de histórico observado':m.get('idade_observada'),'Tracking error %':te,'Tracking difference %':get('tracking_difference_pct'),

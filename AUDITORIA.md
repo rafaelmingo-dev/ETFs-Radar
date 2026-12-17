@@ -1,56 +1,60 @@
-# ETF Decision Radar Brasil 3.0 — auditoria de implementação
+# Auditoria técnica 3.1 — 17/12/2026
 
-Base: `ETFs-Radar-main.zip`, commit b47e75ebdcaa4512211164a56d97efab9dd80841; SHA-256 31e8a9ee9fe7f825f819865b165210789db81aa38993c10ce679ce5f7987066c. Data 17/12/2026. O ZIP original não foi alterado. Esta revisão complementa a auditoria v2 entregue separadamente; não representa homologação em produção.
+A base é o ZIP fornecido nesta solicitação, não um código reconstruído. Commit interno d71d2afbd8358e11165f56c2c889c8c0ded1a3c5 (ver comentário do ZIP original). A análise anterior é preservada em AUDITORIA_V3_0.md. O diff e o inventário AST cobrem todas as funções e linhas alteradas, incluindo auxiliares aninhados; consulte os arquivos completos para a lógica. Nenhuma função original removida intencionalmente. Não se afirma homologação financeira/online.
 
-## Preservação e rastreabilidade
+## Matriz de revisão: sintomas relatados e ações
 
-- 18 códigos originais mantidos; nenhum UCITS direto acrescentado sem comprovação individual no BTG.
-- 81 definições de topo/métodos de teste da v2: 61 AST idênticas, 20 adaptadas, nenhuma removida. A função auxiliar aninhada fica fora dessa contagem; ver patch. `INVENTARIO_FUNCOES.md` relaciona cada definição antiga e nova e respectivas linhas. Há 88 novas definições nesse mesmo escopo, incluindo testes e auxiliares.
-- `test_radar.py`, `.gitignore` e `.streamlit/config.toml` mantidos. Documentação antiga substituída pela documentação atual. O patch anterior malformado é substituído por diff v2→v3 aplicável; o próprio patch é excluído do diff para evitar autorreferência. `ALTERACOES.patch` e o manifesto permitem conferir as demais alterações. A versão v2 permanece no ZIP original.
-- Dependências novas: lxml para leitura opcional de tabelas públicas, SciPy para solução numérica de equivalência de renda fixa. Não há conexão com conta bancária, integração de ordens ou consultoria de clientes.
+| Achado v3.0 | Ação v3.1 | Limitação residual |
+|---|---|---|
+| LFTS11 sinal anual parcial com n=21 e Z -4,25 dominava ranking | Decisão exclusivamente Rolling de três horizontes, mínimo 100 por origem, shrink por modelo/amostra, bloqueio parcial | Pode continuar sem anual; não reduz exigência para aparecer |
+| LFTS11 79,3% cobertura, bandas interrompidas | Cobertura/atraso pelo último fechamento; bloco consecutivo, duas fontes, sem preencher lacunas | Fonte pode não retornar história completa, data de estreia não universal |
+| B5P211 e IRFM11 volatilidade suspeita 43,09%/53,64% | Triagem de saltos adjacentes ajustados e bloqueio da métrica/sinal/risco; não elimina retornos | Não comprovada causa desses números; exige reconciliação oficial |
+| B3 IncompleteRead | Duas tentativas, transferência em chunks, limite de 600 MB, cache anual, mantém Yahoo quando limpeza alternativa falha | Serviço pode falhar; não testado ao vivo; custo de transferência |
+| GARCH escolhido manualmente na decisão | Rolling sempre calculado para decisão; visualização independente | Alto custo de ajuste histórico; cache, gráfico sob demanda |
+| Z extremo estatístico com diferença pequena em R$ | Desvio percentual separado e limite quando spread documentado supera desvio | Spread e custo de espera não verificados universalmente; não há calibração econômica |
+| Quality parcial 100 com 10% cobertura | Piso/teto objetivo sem reponderar faltantes; nota integral somente quando completa; triagem separada | Rubricas qualitativas e tracking não plenamente automatizados |
+| Fundamentos exigiam importação | Tentativa automática gestora/B3/CVM, datas/identidade exata, PL da competência | HTML dinâmico, dados sem data e cobertura CVM podem impedir coleta; manual opcional permanece |
+| Renda fixa manual | BCB CDI/Selic, Open Finance, Tesouro CSV, ETFs observados, taxas equivalentes | Open Finance não estoque de ofertas; não identifica melhor oferta BTG; taxas futuras não conhecidas; IPCA/cupom sem projeção automática |
+| Regra LCI/LCA | Lei 15.588, transição 2026/2027 e 5% nas novas emissões; comparação matemática de equivalência | confirmar datas de emissão e integralização reais; não consulta conta privada |
+| Carteira manual | Metas automáticas por perfil e prazo, seleção com nota completa, alternativas para investigar e caixa não alocado | Política heurística, não otimização validada; pode não alocar nada; risco conjunto condicionado a dados comuns |
+| Tabelas largas e indicadores técnicos | Central inicial, visão resumida, colunas fixas e formatos, diagnóstico/avançado opcional | Layout real tablet não reproduzido localmente |
+| Pesos anteriores 25% GARCH | 40% padrão, Selic 20%, RF exterior 35%, pesos H 25/35/40 | Não validados economicamente; backtest adicional apenas Opportunity |
+| Irish UCITS | Nenhum adicionado | Confirmação individual BTG pendente |
 
-## Tratamento dos 27 achados da auditoria v2
+## Arquivo por arquivo
 
-| ID | Implementação e situação residual |
+| Arquivo | Revisão |
 |---|---|
-| A01 | Coleta avalia atraso/cobertura, tenta outra fonte, preserva histórico independente. Não confirma cobertura desde a estreia por falta de cadastro universal. Se a limpeza da B3 falhar após obter partes, a coleta ainda pode falhar mesmo havendo candidato Yahoo incompleto. |
-| A02 | Calendário BVMF e bloco contíguo; lacuna não é preenchida nem convertida em retorno diário. |
-| A03 | Série ajustada quando íntegra; escala no Rolling; bloqueio de mudança de fator no sinal calendário; B3 bruto rotulado. Eventos oficiais completos e vintages não disponíveis. |
-| A04 | Data da cotação separada do fechamento completo, frescor do histórico e bloqueio de sinal. |
-| A05 | Origem/alvo explícitos no Rolling; teste de invariância a anexação de dados futuros. Cache e relógio original nos modos calendário permanecem parcialmente dependentes da sessão. Não há arquivo point-in-time. |
-| A06 | Alertas simétricos preservados; ranking independente por Opportunity direcional e Decision com filtros. |
-| A07 | Hybrid original preservado e rotulado retrospectivo; não usado para sinal do backtest. |
-| A08 | Validação do modo, finitude, variância, horizonte e parâmetros. Rolling separado. |
-| A09 | Volume financeiro, quantidade e negócios preservados. Proxy Yahoo identificado. |
-| A10 | Calendário explícito 2000–2040, sem fallback de dias úteis para retornos móveis. Fallback visual legado permanece. |
-| A11 | Rolling Selic com cobertura e data anterior à origem; fallback histórico identificado. Não é benchmark contratual oficial nem base arquivada de publicação; modo calendário mantém lógica histórica. |
-| A12 | Bandas móveis 21/126/252; preserva os três modos originais e não disfarça saltos legítimos. |
-| A13 | Fonte/preço e data separados, sinal Rolling não usa intraday; reconciliação completa de ISIN/escala entre provedores ainda não universal. |
-| A14 | Guarda de preço e data do marcador. |
-| A15 | Proteções por ativo e diagnóstico; avisos de bibliotecas e falhas de rede ainda não cobertos integralmente. |
-| A16 | Mantém validação de convergência e método, mostra amostra; não há calibração empírica de bandas ou teste residual com dados reais. |
-| A17 | Cobertura, método, fonte e datas na UI; histórico híbrido é descritivo. |
-| A18 | Backtest causal com execução posterior, custos informados e intervalo comum; sem IR, caixa remunerado, lotes reais e eventos completos. |
-| A19 | Nenhum ativo externo adicionado; moeda/listagem/calendário/FX externos dependem de confirmação futura. |
-| A20 | CLI desacoplada da UI; testes locais e integração simulada. Execução real ARCH/Streamlit/Yahoo pendente. |
-| A21 | Patch novo verificável; original mantido no ZIP v2. |
-| A22 | Migração de estado e modos existentes; teste simulado. |
-| A23 | Seis páginas e gráfico móvel sob demanda, janela padrão de seis meses; confirmação visual em tablet pendente. |
-| A24 | Cache, limite de tempo Yahoo, tentativa alternativa; COTAHIST anual continua pesado, sem pipeline incremental completo. |
-| A25 | Preserva volume/quantidade/negócios e valida preços antes de deduplicar; tratamento de registro malformado parcial, identidade ISIN universal não implementada. |
-| A26 | Ordenação programática de oportunidade numérica; parte da exibição legada mantém strings (ordenação manual pode ser lexicográfica). |
-| A27 | Fundamentos, scoring, carteira, comparação de RF, backtest e interface acrescentados. Cobertura documental ainda incompleta e UCITS direto não incluído. |
+| app.py | Estado v3.1, carregamento defensivo, ranking móvel independente, diagnóstico, central e sete páginas, backtest pesos; rotinas de gráfico e indicadores originais preservadas |
+| radar_core.py | Transferência COTAHIST com retry; cálculo original GARCH/EWMA, parser e Selic preservados |
+| data_sources.py | Atraso do fechamento, triagem de eventos e validade do bloco; não completa lacunas |
+| rolling_garch.py | Valida salto na origem e horizonte com ticker; mantém causalidade original e ajuste de escala |
+| etf_fundamentals.py | Métricas suspensas diante de série não apta, campos de fonte/CVM, snapshots documentais; campos sem prova em branco |
+| etf_scoring.py | Pesos padrão e por categoria, confiança, piso objetivo e cobertura, preserva Quality original |
+| fontes_automaticas.py | NOVO: HTTP HTTPS/timeout/retry; diretório OFB, parsing, paginação, CVM ZIP, identidade B3, gestora HTML, Tesouro CSV |
+| renda_fixa_auto.py | NOVO: macro, comparações condicionais banco/ETF/Tesouro, benchmark CDI |
+| comparador_renda_fixa.py | Regra de IR de novas LCI/LCA; simulador original mantido |
+| portfolio.py | Bloqueio de saltos no risco; seleção por classe e sobreposição originais preservadas |
+| decision_ui.py | Central e perfil compartilhado, coleta automática, ranking e carteira/renda fixa automáticas, manual opcional |
+| backtest.py | Comparação dos pesos por horizonte sem fundamentos retrospectivos; antigo CLI e métodos mantidos |
+| evidencias_oficiais.csv | Snapshots documentais anteriores mantidos; evidências LLFT11 CNPJ e reinvestimento B5P211/IRFM11 adicionadas. Sem mercado fictício |
+| test_radar.py | Mantido byte a byte |
+| test_radar_v3.py | Mantém testes existentes; atualiza expectativas de peso/versão e integração com mock de fonte |
+| test_radar_v31.py | 28 novos testes offline |
+| requirements.txt | BeautifulSoup4 acrescido; dependências anteriores mantidas |
+| .streamlit/config.toml, .gitignore | Idênticos ao ZIP base |
+| README.md, ETAPAS_1_E_2.txt | Atualização operacional e metodológica |
+| AUDITORIA_V3_0.md | Cópia byte a byte da auditoria anterior |
+| CONTEXTO_PROJETO.md | Checkpoint para nova conversa |
+| INVENTARIO_FUNCOES.md | Inventário AST comparativo, linhas antigas/novas, status e docstrings |
+| TESTES.txt | Saída real de execução e limitações |
+| ALTERACOES.patch | Diff aplicável, exclui o próprio patch e manifesto (autorreferência); inclui novas linhas e arquivos |
+| MANIFESTO_SHA256.txt | Hashes para todos os demais arquivos do pacote |
 
-## Contratos matemáticos e dados
+## Fontes verificadas na elaboração
 
-Rolling: para alvo t, origem o=t−H em sessões BVMF, H=21/126/252. Modelo treinado somente até o, previsão da soma das variâncias no horizonte, centro geométrico e Z avaliado em t. Ajuste de escala do preço pela razão de ajuste conhecida no alvo, não retreinamento com o alvo. Previsão GARCH(2,2) com 252+ retornos, GARCH(1,1) com 100+, EWMA com 21+ ou fallback. Nenhuma previsão com histórico insuficiente. O gráfico histórico faz refit por origem e pode consumir tempo. A exclusão conservadora do dia corrente significa que o sinal não é intradiário. Ver `rolling_garch.py`, `data_sources.py`, `radar_core.py` e README para as hipóteses.
+Open Finance: esquema publicado em https://github.com/OpenBanking-Brasil/api-opendata-investments/blob/main/swagger.yaml (InvestmentsFixedIncomeBank, InvestmentsNoIdentificationFrequencyDistribution, investmentConditions), frequências e faixas, não ofertas. Cadastro CVM e informes: diretórios em README. B3 páginas individuais LFTS11, LFTB11 e B5P211 identificam nome do fundo e dizem que PL é atualização mensal, mas não foi imputada data a valores sem competência. Gestoras: https://www.investoetf.com/etf/lfts11/ e https://www.investoetf.com/etf/lftb11/; It Now B5P211 e IRFM11, BTG regulamento indicado no CSV. Lei 15.588/2026 texto Planalto, publicação 16/12, retificação 17/12, arts. 36, 38, 40 IV. Não foi realizado download de mercado no ambiente. Valores do CSV são dados documentais, não preenchimento de séries. Ver fontes linha a linha no próprio CSV.
 
-Fundamentos: o registro de evidências contém valores encontrados em fontes oficiais e datas, não valores inventados nem cobertura integral. Liquidez de negociação não é spread. Taxa de administração não é automaticamente taxa global. NAV, benchmark e holdings podem ser importados com evidência. Não existe integração automática uniforme CVM/ANBIMA ou composição look-through para todos os ativos. O patrimônio, valuation e outros dados não confirmados permanecem ausentes. Dados informados pelo usuário não são autenticados automaticamente.
+## Validação e decisão de entrega
 
-Quality completo exige os nove componentes documentados; parcial e cobertura são separados. Quatro rubricas dependem de avaliação documental, não são classificações externas publicadas. Opportunity completo exige os três Z. Decision exige dados completos, qualidade mínima, adequação e carteira-alvo, além de sinal Rolling ajustado. Os pesos/escalas/limiares são hipóteses de implementação, ainda sem validação econômica. Pode não haver nenhum ETF com nota final inicialmente. Isso não é falha de cálculo nem prova de baixa qualidade. Não forçamos recomendação de carteira.
-
-Portfólio: alocação informada pelo usuário, risco histórico em datas comuns, pesos constantes, correlação distinta de sobreposição. Sobreposição exata exige holdings verificáveis. Comparador de renda fixa é cenário com taxas e prazos informados pelo usuário, não consulta de ofertas. Premissas de IR e rolagem no README; IOF de prazo inferior a 30 dias não simulado. Backtest comparativo com aportes equivalentes e compra no fechamento seguinte ao sinal; resultados dependem dos dados baixados em execução. Sem resultado de rentabilidade embutido.
-
-## Validação realizada e pendente
-
-44 testes executados localmente (11 originais, 33 adicionais), log em `TESTES.txt`. O teste de integração usa interfaces simuladas de Streamlit, Yahoo e ARCH e séries de teste; usa Pandas, NumPy, SciPy, Plotly e calendário reais. Fixtures artificiais estão restritas aos testes, não são preços exibidos pelo app. A validação abrange retornos, lacunas, fonte/volume, causalidade e alinhamento Rolling, histórico curto, eventos, sinais, pontuações ausentes, carteira, comparação e backtest, além da integração simulada. Compilação Python e integridade do ZIP verificadas. O patch é verificado em cópia limpa. Ambiente não dispõe de arch, yfinance, streamlit; acesso HTTP direto a B3 e BCB indisponível (DNS). Não houve ajuste ARCH real, consulta real dos 18 históricos, backtest com cotações de mercado ou renderização real do Streamlit. Não se afirma cobertura de todos os dados fundamentais nem que os modelos geram retornos superiores. Primeira validação online deve seguir README. Sem homologação para decisões financeiras automáticas.
+Todos os 72 testes locais passaram. Compilação sintática, manifesto, inventário e patch conferidos. O teste integrado é simulado; não há acesso a DNS BCB no ambiente, nem arch, yfinance, streamlit. Não executamos backtest real, nem afirmamos que todos os endpoints respondem, que haverá notas completas ou que a alocação será aprovada. A política de segurança pode deixar todos os Decision em branco. A versão é entregue para uso analítico e primeira validação online, sem exigir novo repositório. Limitações de modelos, projeção, impostos e riscos estão no README. Ainda não existe feed autenticado de ofertas BTG nem coleta completa de holdings/benchmark point-in-time; nenhuma dessas capacidades é apresentada como pronta.

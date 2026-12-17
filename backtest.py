@@ -78,6 +78,31 @@ def comparar(codigo,hist,inicio,modos,aporte=100.,custo_bps=0.,funcoes=None,seli
     primeiro=valid[valid].index[0]
     return {m:executar(hist,s.loc[s.index>=primeiro],aporte,custo_bps) for m,s in ss.items()}
 
+def comparar_pesos_rolling(codigo,hist,inicio,aporte=100.,custo_bps=0.,selic=None,hoje=None):
+    """Compara pesos dos horizontes, não Decision completo (sem fundamentos point-in-time)."""
+    from data_sources import qualidade_historico
+    from etf_scoring import oportunidade_confiavel
+    hoje=pd.Timestamp.now(tz='America/Sao_Paulo').tz_localize(None).normalize() if hoje is None else pd.Timestamp(hoje)
+    hist=hist.loc[hist.index<hoje].copy().sort_index();hist.attrs['ticker']=codigo
+    cache={};rows=[]
+    for alvo in hist.index[hist.index>=pd.Timestamp(inicio)]:
+        passado=hist.loc[hist.index<=alvo];q=qualidade_historico(passado,alvo+pd.Timedelta(days=1),codigo);bs={}
+        for t in ('MENSAL','SEMESTRAL','ANUAL'):
+            try:bs[t]=avaliar(passado,alvo,t,cache,selic)
+            except Exception:bs[t]=None
+        op=oportunidade_confiavel(bs,q,codigo)
+        notas=[i['Nota'] for i in op['itens']]
+        completo=all(n is not None for n in notas)
+        rows.append({'data':alvo,'novo':op['score'],'antigo':float(np.dot(notas,[.30,.35,.35])) if completo else np.nan})
+    if not rows:raise ValueError('Sem sessões no período')
+    d=pd.DataFrame(rows).set_index('data');ok=d.notna().all(axis=1)
+    if not ok.any():raise ValueError('Sem data com os três horizontes confiáveis; não simular com pesos parciais')
+    d=d.loc[ok[ok].index[0]:];out={}
+    for nome,col in [('Pesos 30/35/35','antigo'),('Pesos 25/35/40','novo')]:
+        sig=pd.DataFrame({'z':-d[col],'diagnostico':'Limiar de Opportunity 70, não Z bruto'})
+        res=executar(hist,sig,aporte,custo_bps,limiar=-70.);res['opportunity']=-res.z;res['z']=np.nan;out[nome]=res
+    return out
+
 def main():
     from app import ATIVOS,baixar_historico_diario,selic_cache,agora_local
     a=argparse.ArgumentParser(description=__doc__)

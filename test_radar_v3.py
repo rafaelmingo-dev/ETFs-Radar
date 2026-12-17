@@ -55,7 +55,7 @@ class TestV3(unittest.TestCase):
     def test_qualidade(self):
         a=quality_score({'pl':90});self.assertTrue(np.isnan(a['score']));self.assertEqual(a['cobertura'],.1);self.assertEqual(a['parcial'],90)
         self.assertEqual(quality_score(dict.fromkeys(QUALITY_WEIGHTS,80))['score'],80)
-    def test_decision_gate(self):self.assertTrue(np.isnan(decision_score(90,100,90,90,False)));self.assertAlmostEqual(decision_score(80,60,100,40),72.)
+    def test_decision_gate(self):self.assertTrue(np.isnan(decision_score(90,100,90,90,False)));self.assertAlmostEqual(decision_score(80,60,100,40),70.)
     def test_cadastro(self):self.assertEqual(set(REGISTRO),set(GRUPOS));self.assertEqual(len(REGISTRO),18)
     def test_evidencias_validas(self):
         d,e=evidencias_oficiais(HOJE);self.assertIn('IVVB11',d);self.assertEqual(d['IVVB11']['pl_brl']['valor'],8677778237);self.assertEqual(len(e),0)
@@ -116,11 +116,11 @@ class TestIntegracaoMock(unittest.TestCase):
                 a=importlib.import_module('app');a.agora_local=lambda:HOJE+pd.Timedelta(hours=10);a.selic_cache=lambda *x:(pd.Series(dtype=float),'fixture sem Selic')
                 d=hist(340);a.baixar_historico_diario=lambda t: pd.DataFrame() if t=='DOLL39' else d.tail(70) if t=='GPUS11' else d
                 a.baixar_preco_mais_recente=lambda t,h:(float(h.Close.iloc[-1]),'fixture',h.index[-1]) if not h.empty else (np.nan,'fixture',pd.NaT)
-                a.inicializar_estado();self.assertEqual(st.session_state.versao_motor,'3.0');self.assertIsNone(st.session_state.radar)
+                a.inicializar_estado();self.assertEqual(st.session_state.versao_motor,'3.1');self.assertIsNone(st.session_state.radar)
                 a.atualizar_dados();self.assertEqual(len(st.session_state.radar),18);self.assertEqual(st.session_state.radar.Ativo.nunique(),18)
-                st.session_state.modo_bandas='Rolling GARCH';a.recalcular_visao();r=st.session_state.radar.set_index('Ativo');self.assertTrue(np.isfinite(r.loc['IVVB11','Opportunity Score']));self.assertTrue(np.isnan(r.loc['GPUS11','Opportunity Score']));self.assertTrue(np.isfinite(r.loc['GPUS11','Mensal Z']));self.assertTrue(np.isnan(r.loc['DOLL39','Preço atual']))
+                st.session_state.modo_bandas='Rolling GARCH';a.recalcular_visao();r=st.session_state.radar.set_index('Ativo');self.assertTrue(np.isfinite(r.loc['IVVB11','Opportunity observado']));self.assertTrue(np.isnan(r.loc['IVVB11','Opportunity Score']));self.assertTrue(np.isnan(r.loc['GPUS11','Opportunity Score']));self.assertTrue(np.isfinite(r.loc['GPUS11','Mensal Z']));self.assertTrue(np.isnan(r.loc['DOLL39','Preço atual']))
                 a.renderizar_resumo_bandas('IVVB11');st.session_state.meses_rolling=3;st.session_state.tipo_grafico='Linha (fechamento)';fig,e=a.montar_grafico_dois_anos('IVVB11');self.assertGreater(len(fig.data),5)
-                f,_,err=importlib.import_module('decision_ui').fundamentos(HOJE);self.assertEqual(len(f),18);self.assertEqual(len(err),0)
+                ui=importlib.import_module('decision_ui');ui.auto_fund_cache=lambda *a:({},[]);st.spinner=lambda *a:Dummy();f,_,err=ui.fundamentos(HOJE);self.assertEqual(len(f),18);self.assertEqual(len(err),0)
                 self.assertEqual(len(a.preparar_tabela_exibicao(st.session_state.radar)),18)
         finally:
             for k,v in saved.items():

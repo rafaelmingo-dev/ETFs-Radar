@@ -4,13 +4,14 @@ Histórico ajustado é proxy de retorno total e pode ser revisado pelo fornecedo
 from __future__ import annotations
 import numpy as np
 import pandas as pd
-from data_sources import sessoes, bloco_contiguo, base_ajustada
+from data_sources import sessoes, bloco_contiguo, base_ajustada, verificar_eventos
 from radar_core import ajustar_modelo, prever_variancias, niveis_bandas, z_score, MIN_RETORNOS
 HORIZONTES={'MENSAL':21,'SEMESTRAL':126,'ANUAL':252}
 
 def previsao_origem(hist, origem, selic=None, arch_factory=None):
     treino=bloco_contiguo(hist.loc[hist.index<=origem])
     if treino.empty or treino.index[-1]!=origem: raise ValueError('Origem sem cotação válida')
+    if hist.attrs.get("ticker") and verificar_eventos(treino,hist.attrs["ticker"]):raise ValueError("Salto econômico no treino da origem; evento a verificar")
     s,metodo=base_ajustada(treino)
     r=(100*np.log(s/s.shift())).dropna()
     b=ajustar_modelo(r,arch_factory); mu=float(r.tail(252).mean()); referencia='Média log até 252 retornos'
@@ -35,6 +36,7 @@ def avaliar(hist, alvo, tipo, cache=None, selic=None, arch_factory=None):
     origem=idx[-h-1]
     janela=hist.reindex(idx[-h-1:])
     if janela.Close.isna().any():raise ValueError('Lacuna entre origem e alvo')
+    if hist.attrs.get('ticker') and verificar_eventos(janela,hist.attrs['ticker']):raise ValueError('Salto econômico entre origem e alvo; evento a verificar')
     cache={} if cache is None else cache
     if origem not in cache: cache[origem]=previsao_origem(hist,origem,selic,arch_factory)
     b=cache[origem]

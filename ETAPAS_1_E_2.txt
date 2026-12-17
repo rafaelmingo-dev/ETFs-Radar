@@ -1,2 +1,7 @@
-ETF Decision Radar Brasil 3.0 — ATUALIZAÇÃO
-Não crie novo GitHub ou Streamlit. Extraia o ZIP, envie todos os arquivos visíveis na raiz do repositório atual ETFs-Radar, branch main, e confirme Commit changes. As configurações ocultas .streamlit/config.toml e .gitignore são idênticas às do ZIP original: mantenha-as no repositório. Main file path: app.py; Python 3.12. Consulte README.md. O ZIP de auditoria anterior não deve ser enviado ao GitHub.
+ETF Decision Radar Brasil 3.1 — atualização do repositório existente
+1. Baixe e extraia o ZIP; abra a pasta interna.
+2. No GitHub atual rafaelmingo-dev/ETFs-Radar → Add file → Upload files.
+3. Selecione todos os arquivos visíveis juntos; Commit changes. Não envie o ZIP fechado.
+4. Mantenha .gitignore e .streamlit/config.toml já existentes (idênticos).
+5. Abra https://etfs-radar.streamlit.app/; se necessário Manage app → Reboot app.
+6. Não crie outro repositório ou aplicativo. Consulte README e CONTEXTO_PROJETO.

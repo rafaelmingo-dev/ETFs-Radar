@@ -11,3 +11,6 @@ IVVB11,isin,BRIVVBCTF001,https://www.blackrock.com/br/products/251902/ishares-sp
 IVVB11,idade_anos,12.63791923340178,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-12-17,Calculado da constituição em 28/04/2014 divulgada pela gestora.
 IVVB11,tracking_difference_pct,-0.62,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-09-30,"Retorno NAV total 12,12% menos benchmark 12,74%, 30/09/2025–30/09/2026. Não é tracking error."
 DOLL39,isin,BRDOLLBDR008,https://arquivos.b3.com.br/bdi/download/bdi/2026-01-30/BDI_04-2_20260130_en-Us.pdf#page=45,2026-01-30,Identificador no boletim B3 de 30/01/2026.
+LLFT11,cnpj,61.088.467/0001-20,https://portal.btgpactual.com/services/public/funds/file/442019/download/RAF,2026-12-17,CNPJ do LLFT11 identificado no regulamento de fundo investidor do BTG.
+B5P211,politica_rendimentos,Acumulação,https://www.itnow.com.br/b5p211/,2026-12-17,Gestora descreve reinvestimento dos cupons pelo fundo.
+IRFM11,politica_rendimentos,Acumulação,https://www.itnow.com.br/irfm11/,2026-12-17,Gestora descreve reinvestimento dos cupons pelo fundo.

@@ -1,3 +1,5 @@
+ETF Decision Radar 3.1 — execução local em 17/12/2026
+Comando: python -m unittest -v test_radar test_radar_v3 test_radar_v31
 test_ancora (test_radar.TestRadar.test_ancora) ... ok
 test_bandas_dinamicas (test_radar.TestRadar.test_bandas_dinamicas) ... ok
 test_bandas_fixas (test_radar.TestRadar.test_bandas_fixas) ... ok
@@ -42,10 +44,39 @@ test_score_ausente (test_radar_v3.TestV3.test_score_ausente) ... ok
 test_score_direcao (test_radar_v3.TestV3.test_score_direcao) ... ok
 test_serie_historica (test_radar_v3.TestV3.test_serie_historica) ... ok
 test_volume_preservado (test_radar_v3.TestV3.test_volume_preservado) ... ok
+test_anomalia (test_radar_v31.TestDecisao.test_anomalia) ... ok
+test_ausente_classe (test_radar_v31.TestDecisao.test_ausente_classe) ... ok
+test_backtest_sem_anual_confiavel (test_radar_v31.TestDecisao.test_backtest_sem_anual_confiavel) ... ok
+test_curto_nao_pontua (test_radar_v31.TestDecisao.test_curto_nao_pontua) ... ok
+test_ewma_penalizado (test_radar_v31.TestDecisao.test_ewma_penalizado) ... ok
+test_faltantes_sem_reponderar (test_radar_v31.TestDecisao.test_faltantes_sem_reponderar) ... ok
+test_intraday_nao_oculta_atraso (test_radar_v31.TestDecisao.test_intraday_nao_oculta_atraso) ... ok
+test_pesos (test_radar_v31.TestDecisao.test_pesos) ... ok
+test_quality_piso (test_radar_v31.TestDecisao.test_quality_piso) ... ok
+test_risco_anomalia (test_radar_v31.TestDecisao.test_risco_anomalia) ... ok
+test_spread (test_radar_v31.TestDecisao.test_spread) ... ok
+test_banco_escala_rejeitada (test_radar_v31.TestFontes.test_banco_escala_rejeitada) ... ok
+test_banco_incompleto (test_radar_v31.TestFontes.test_banco_incompleto) ... ok
+test_banco_proporcao (test_radar_v31.TestFontes.test_banco_proporcao) ... ok
+test_cvm_sem_soma (test_radar_v31.TestFontes.test_cvm_sem_soma) ... ok
+test_directory (test_radar_v31.TestFontes.test_directory) ... ok
+test_gestora_identidade (test_radar_v31.TestFontes.test_gestora_identidade) ... ok
+test_gestora_taxas_distintas (test_radar_v31.TestFontes.test_gestora_taxas_distintas) ... ok
+test_identidade_b3 (test_radar_v31.TestFontes.test_identidade_b3) ... ok
+test_identidade_cvm (test_radar_v31.TestFontes.test_identidade_cvm) ... ok
+test_num_ambiguo (test_radar_v31.TestFontes.test_num_ambiguo) ... ok
+test_tesouro_data (test_radar_v31.TestFontes.test_tesouro_data) ... ok
+test_banco_condicional_e_tributo (test_radar_v31.TestRF.test_banco_condicional_e_tributo) ... ok
+test_banco_sem_liquidez (test_radar_v31.TestRF.test_banco_sem_liquidez) ... ok
+test_cdi_benchmark (test_radar_v31.TestRF.test_cdi_benchmark) ... ok
+test_etf_sem_ir (test_radar_v31.TestRF.test_etf_sem_ir) ... ok
+test_lei_transicao (test_radar_v31.TestRF.test_lei_transicao) ... ok
+test_nao_inventa_referencia (test_radar_v31.TestRF.test_nao_inventa_referencia) ... ok
 
 ----------------------------------------------------------------------
-Ran 44 tests in 2.475s
+Ran 72 tests in 2.775s
 
 OK
 
-Escopo: testes locais com fixtures matemáticas e integração simulada; não são dados de mercado. 11 testes originais + 33 novos. Ambiente: pandas 2.2.3, numpy 2.3.5, exchange_calendars 4.13.1, scipy 1.17.0, plotly 6.5.2, lxml 6.1.1. Streamlit, yfinance e arch ausentes. Rede HTTP direta indisponível. Não houve backtest real, ajuste ARCH real ou implantação Streamlit.
+Python 3.13.5 no ambiente de elaboração; arch, streamlit e yfinance ausentes; pandas, numpy, scipy, plotly, exchange_calendars, bs4 e lxml presentes.
+Consulta BCB SGS 12 falhou por DNS (NameResolutionError). Testes locais usam fixtures e mocks; não são cotações, ofertas nem backtests reais.

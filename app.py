@@ -42,9 +42,9 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 from arch import arch_model
-from data_sources import diagnosticar, sessoes, bloco_contiguo
-from etf_scoring import opportunity_score, opportunity_partial
-from decision_ui import render_fundamentos, render_decision, render_portfolio, render_comparador
+from data_sources import diagnosticar, sessoes, bloco_contiguo, qualidade_historico, verificar_eventos, base_ajustada
+from etf_scoring import opportunity_score, opportunity_partial, oportunidade_confiavel
+from decision_ui import render_fundamentos, render_decision, render_portfolio, render_comparador, render_central, render_renda_auto, render_portfolio_auto
 from rolling_garch import avaliar as rolling_avaliar, serie_historica as rolling_serie, HORIZONTES
 from radar_core import (MIN_RETORNOS, SELIC_ETFS, limpar_ohlc, retornos_log, ajustar_modelo,
     prever_variancias, serie_previsao_21, niveis_bandas, z_score, baixar_cotahist, baixar_selic)
@@ -62,7 +62,7 @@ warnings.filterwarnings("ignore")
 # ============================================================
 
 st.set_page_config(
-    page_title="ETF Decision Radar Brasil 3.0",
+    page_title="ETF Decision Radar Brasil 3.1",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -512,7 +512,7 @@ def baixar_historico_diario(codigo: str) -> pd.DataFrame:
             if df.empty: raise ValueError('Histórico fora do intervalo')
             df.attrs.update(fonte=nome, avisos=erros, ajustado='Adj Close' in df and df['Adj Close'].notna().all())
             q=diagnosticar(df,hoje); candidatos.append(df)
-            if q['calendario'] and q['atraso']<=1 and q['cobertura']>=.97:
+            if q['calendario'] and q['atraso']<=1 and q['cobertura']>=.97 and not verificar_eventos(df,codigo) and df.attrs['ajustado']:
                 return df
             erros.append(f'{nome}: cobertura {q["cobertura"]:.1%}; atraso {q["atraso"]}; tentando alternativa')
         except Exception as e: erros.append(f'{nome}: {e}')
@@ -531,17 +531,29 @@ def baixar_historico_diario(codigo: str) -> pd.DataFrame:
         # Não encerra em um ano vazio: pode haver lacuna de publicação.
     if not partes:
         if candidatos:
-            melhor=max(candidatos,key=lambda d:(d.index.max(),len(d))); melhor.attrs['avisos']=erros; return melhor
+            melhor=escolher_historico(candidatos,hoje,codigo); melhor.attrs['avisos']=erros; return melhor
         raise ValueError(' | '.join(erros+['B3: nenhum negócio encontrado']))
-    df=limpar_ohlc(pd.concat(partes),hoje)
-    df=df.loc[df.index>=hoje-pd.DateOffset(years=HISTORICO_ANOS)].copy()
-    if df.empty: raise ValueError('B3 sem preços válidos no intervalo')
-    df.attrs.update(fonte='B3 COTAHIST (fechamento bruto)',avisos=erros,ajustado=False)
-    candidatos.append(df)
-    melhor=max(candidatos,key=lambda d:(d.index.max(),diagnosticar(d,hoje).get('cobertura',0),len(d)))
+    try:
+        df=limpar_ohlc(pd.concat(partes),hoje)
+        df=df.loc[df.index>=hoje-pd.DateOffset(years=HISTORICO_ANOS)].copy()
+        if df.empty: raise ValueError('B3 sem preços válidos no intervalo')
+        df.attrs.update(fonte='B3 COTAHIST (fechamento bruto)',avisos=erros,ajustado=False)
+        candidatos.append(df)
+    except Exception as e:
+        erros.append('B3: '+str(e))
+        if not candidatos:raise ValueError(' | '.join(erros))
+    melhor=escolher_historico(candidatos,hoje,codigo)
     melhor.attrs['avisos']=erros
     return melhor
 
+
+def escolher_historico(candidatos,hoje,codigo):
+    """Prioriza dados aptos e ajustados, sem emendar fontes nem preencher lacunas."""
+    def chave(d):
+        q=qualidade_historico(d,hoje,codigo)
+        ajustado=base_ajustada(d)[1].startswith('ajustado')
+        return (bool(q.get('calendario') and q.get('atraso',999)<=1),q.get('apto',False) and ajustado,q.get('apto',False),ajustado,q.get('continuos',0),q.get('cobertura',0),len(d))
+    return max(candidatos,key=chave)
 
 def baixar_preco_mais_recente(codigo, historico):
     ticker=ticker_yahoo(codigo)
@@ -1002,8 +1014,8 @@ def prioridade_geral(
 # ============================================================
 
 def inicializar_estado() -> None:
-    if st.session_state.get("versao_motor") != "3.0":
-        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas", "modo_interface", "versao_motor"):
+    if st.session_state.get("versao_motor") != "3.1":
+        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas", "modo_interface", "versao_motor", "rolling_decisao"):
             st.session_state.pop(chave, None)
     valores_padrao = {
         "radar": None,
@@ -1017,7 +1029,7 @@ def inicializar_estado() -> None:
         "modo_bandas": "Automático",
         "diagnosticos": {},
         "bandas_brutas": {},
-        "versao_motor": "3.0",
+        "versao_motor": "3.1",
     }
 
     for chave, valor in valores_padrao.items():
@@ -1059,7 +1071,7 @@ def atualizar_dados():
 
 @st.cache_data(ttl=CACHE_CALCULOS_SEGUNDOS,show_spinner=False,max_entries=100)
 def rolling_atual_cache(codigo,hist,hoje):
-    hist=hist.loc[hist.index<pd.Timestamp(hoje)].copy()
+    hist=hist.loc[hist.index<pd.Timestamp(hoje)].copy();hist.attrs['ticker']=codigo
     resultado={}; cache={}
     selic=selic_cache(hoje)[0] if codigo in SELIC_ETFS else None
     for t in PERIODOS_CALCULO:
@@ -1073,7 +1085,8 @@ def rolling_atual_cache(codigo,hist,hoje):
 @st.cache_data(ttl=CACHE_CALCULOS_SEGUNDOS,show_spinner=False,max_entries=30)
 def rolling_hist_cache(codigo,hist,inicio,fim,tipos,hoje):
     selic=selic_cache(hoje)[0] if codigo in SELIC_ETFS else None
-    return rolling_serie(hist.loc[hist.index<pd.Timestamp(hoje)],inicio,fim,tipos,selic,arch_model)
+    hist=hist.loc[hist.index<pd.Timestamp(hoje)].copy();hist.attrs['ticker']=codigo
+    return rolling_serie(hist,inicio,fim,tipos,selic,arch_model)
 
 def recalcular_visao():
     linhas=[]; bandas_atuais={}
@@ -1082,11 +1095,10 @@ def recalcular_visao():
         modo=st.session_state.modo_bandas
         resultados={}
         hist=st.session_state.historicos[codigo]
-        qualidade=diagnosticar(hist,agora_local())
+        qualidade=qualidade_historico(hist,agora_local(),codigo)
         rolling=modo=='Rolling GARCH'
-        if rolling and not hist.empty:
-            br=rolling_atual_cache(codigo,hist,agora_local().normalize().isoformat())
-        else: br=st.session_state.bandas_brutas[codigo]
+        rb=rolling_atual_cache(codigo,hist,agora_local().normalize().isoformat()) if not hist.empty else {t:dict(bandas=None,erro='Histórico indisponível') for t in PERIODOS_CALCULO}
+        br=rb if rolling else st.session_state.bandas_brutas[codigo]
         for t in PERIODOS_CALCULO:
             b=br[t]; erro=b['erro']
             try: vista=b['bandas'] if rolling else bandas_na_data(b['bandas'],p['momento'],modo) if b['bandas'] is not None and pd.notna(p['momento']) else None
@@ -1098,6 +1110,8 @@ def recalcular_visao():
                 if rolling: aval=vista['preco']
                 if hist.empty or not qualidade['calendario']:
                     vista=None; erro='Calendário não confirmado; sinal suspenso.'
+                elif qualidade.get('eventos_bloco'):
+                    vista=None; erro='Salto econômico no bloco de treino; conferir evento corporativo antes do sinal.'
                 elif qualidade['atraso']>1 or (rolling and len(sessoes(vista['data_alvo']+pd.Timedelta(days=1),agora_local().normalize()-pd.Timedelta(days=1)))>1):
                     vista=None; erro='Histórico defasado; sinal suspenso.'
                 elif not rolling and len(sessoes(vista['data_base']+pd.Timedelta(days=1),p['momento'].normalize()-pd.Timedelta(days=1)).difference(hist.index))>0:
@@ -1122,10 +1136,24 @@ def recalcular_visao():
         linha['Opportunity Score']=opportunity_score(zs)
         linha['Opportunity parcial'],linha['Cobertura Opportunity']=opportunity_partial(zs)
         linha['Cobertura histórico']=qualidade['cobertura']
+        oc=oportunidade_confiavel(rb,qualidade,codigo)
+        linha['Opportunity observado']=linha['Opportunity Score']
+        linha['Opportunity Score']=oc['score']
+        linha['Opportunity parcial']=oc['piso']
+        linha['Cobertura Opportunity']=oc['cobertura']
+        linha['Confiança sinal']=oc['confianca']
+        linha['Retornos consecutivos']=qualidade.get('continuos',0)
+        linha['Eventos a verificar']=len(qualidade.get('eventos_bloco',[]))
+        linha['Sinais válidos']=sum(x['Nota'] is not None for x in oc['itens'])
+        st.session_state.setdefault('rolling_decisao',{})[codigo]={'bandas':rb,'qualidade':qualidade,'score':oc}
+        for t in PERIODOS_CALCULO:
+            z=rb[t].get('bandas')
+            linha['Rolling '+t.title()+' Z']=z.get('z',np.nan) if z else np.nan
+
         linha['Data sinal']=next((r['bandas'].get('data_alvo',p['momento']) for r in resultados.values() if r['ok']),pd.NaT)
         linha['Preço sinal']=next((r['preco_avaliado'] for r in resultados.values() if r['ok']),np.nan)
         linhas.append(linha)
-    radar=pd.DataFrame(linhas).sort_values(['Opportunity Score','Opportunity parcial','_prioridade','_distancia_ordenacao','Ativo'],ascending=[False,False,True,True,True],na_position='last').reset_index(drop=True)
+    radar=pd.DataFrame(linhas).sort_values(['Opportunity Score','Cobertura Opportunity','Opportunity parcial','Ativo'],ascending=[False,False,False,True],na_position='last').reset_index(drop=True)
     st.session_state.radar=radar; st.session_state.bandas_atuais=bandas_atuais; st.session_state.versao_tabela+=1
     return radar
 
@@ -1200,7 +1228,7 @@ def preparar_tabela_exibicao(radar: pd.DataFrame) -> pd.DataFrame:
     )
     for c in ('Observações','Modelo','Modo','Fonte','Data preço'):
         dados[c]=radar[c]
-    for c in ('Opportunity Score','Opportunity parcial','Cobertura Opportunity','Preço sinal','Cobertura histórico'): dados[c]=radar[c].round(3)
+    for c in ('Opportunity Score','Opportunity parcial','Cobertura Opportunity','Preço sinal','Cobertura histórico','Confiança sinal','Retornos consecutivos','Eventos a verificar'): dados[c]=radar[c].round(2)
     dados['Data sinal']=radar['Data sinal']
     dados['Vol. híbrida 21d (%)']=radar['Vol 21d'].round(3)
     for t in PERIODOS_CALCULO:
@@ -1302,7 +1330,8 @@ def renderizar_tabela() -> None:
     selecionar_modo()
     radar=st.session_state.radar
     dados = preparar_tabela_exibicao(radar)
-    styler = estilizar_tabela(dados)
+    detalhe=st.toggle('Mostrar tabela técnica completa',value=False,key='radar_detalhe')
+    styler = estilizar_tabela(dados) if detalhe else dados[['Ativo','Preço atual','Opportunity Score','MENSAL · Z','SEMESTRAL · Z','ANUAL · Z','Confiança sinal','Cobertura histórico','Modelo']]
 
     evento = st.dataframe(
         styler,
@@ -1313,6 +1342,7 @@ def renderizar_tabela() -> None:
         on_select="rerun",
         selection_mode="single-row",
         row_height=34,
+        column_config={"Ativo":st.column_config.TextColumn(pinned=True),"Cobertura histórico":st.column_config.NumberColumn(format="percent"),"Confiança sinal":st.column_config.NumberColumn(format="percent"),"Cobertura Opportunity":st.column_config.NumberColumn(format="percent"),"Opportunity Score":st.column_config.NumberColumn(format="%.1f")},
     )
 
     selecionadas = extrair_linhas_selecionadas(evento)
@@ -1327,7 +1357,7 @@ def renderizar_tabela() -> None:
     st.markdown(
         f"""
         <div class="garch-note">
-            <b>Ordenação:</b> Opportunity completo primeiro; amostras com horizontes faltantes exibem pontuação parcial e cobertura, em bloco separado; alertas originais mantidos como desempate. Z negativo indica desvio, não preço justo.
+            <b>Ordenação:</b> Opportunity de decisão usa sempre Rolling e qualidade da amostra; o Z da tabela segue a visualização selecionada. Score parcial é piso sem reponderar lacunas. Z negativo não significa preço justo.
             <br><br>
             <b>Hybrid Rank:</b> posição da volatilidade híbrida atual entre a
             mínima e a máxima de até {JANELA_HYBRID_RANK} observações válidas.
@@ -1835,7 +1865,8 @@ def renderizar_grafico(codigo: str) -> None:
         )
 
     selecionar_modo()
-    renderizar_diagnostico(codigo)
+    with st.expander("Diagnóstico técnico e fontes"):
+        renderizar_diagnostico(codigo)
     renderizar_resumo_hibrido(codigo)
     renderizar_resumo_bandas(codigo)
     if st.session_state.modo_bandas=='Rolling GARCH':
@@ -1923,7 +1954,9 @@ def renderizar_diagnostico(codigo):
     q=diagnosticar(st.session_state.historicos[codigo],agora_local())
     st.caption(f"Cobertura observada: {q['cobertura']:.1%}; pregões ausentes: {q['lacunas']}; atraso: {q['atraso']}. Não comprova data de estreia.")
     if st.session_state.modo_bandas=='Rolling GARCH':
-        for tipo,b in st.session_state.bandas_atuais[codigo].items():
+        for tipo,registro in st.session_state.get('rolling_decisao',{}).get(codigo,{}).get('bandas',{}).items():
+            b=registro.get('bandas')
+            if b is None:st.caption(f'{tipo} móvel: {registro.get("erro")}')
             if b is not None:st.caption(f"{tipo} móvel: {b['data_base']:%d/%m/%Y} → {b['data_alvo']:%d/%m/%Y}; {b['modelo']}; {b['base']}; {b['referencia']}")
     if codigo in SELIC_ETFS:
         hist=st.session_state.historicos[codigo]
@@ -1945,25 +1978,27 @@ def renderizar_diagnostico(codigo):
 # ============================================================
 
 def render_backtest_ui():
-    from backtest import simular, comparar
+    from backtest import simular, comparar, comparar_pesos_rolling
     st.header('Backtest exploratório — mesmo aporte e execução posterior ao sinal')
     codigo=st.selectbox('ETF',list(ATIVOS),key='bt_ticker');hist=st.session_state.historicos[codigo]
     if hist.empty:st.warning('Histórico indisponível');return
     inicio=st.date_input('Início',value=max(hist.index.min().date(),(agora_local()-pd.DateOffset(years=1)).date()),min_value=hist.index.min().date(),max_value=agora_local().date(),key='bt_inicio')
-    modo=st.selectbox('Método',['Rolling GARCH','Automático','Fixo','Dinâmico','Comparar todos'],key='bt_modo')
+    modo=st.selectbox('Método',['Rolling GARCH','Automático','Fixo','Dinâmico','Comparar todos','Comparar pesos 3.0 × 3.1'],key='bt_modo')
     aporte=st.number_input('Aporte mensal R$',min_value=1.,value=100.,key='bt_aporte');custo=st.number_input('Custo por compra (bps)',min_value=0.,value=0.,key='bt_custo')
     st.caption('Índice de riqueza ajustado quando disponível (proxy de retorno total); cotas equivalentes fracionárias, caixa sem juros, sem IR. Base bruta identificada quando não há ajuste. Não é recomendação.')
     if st.button('Executar backtest com histórico carregado'):
         try:
             hoje=agora_local().normalize(); selic=selic_cache(hoje.isoformat())[0] if codigo in SELIC_ETFS else None
             funcoes=(calcular_bandas_periodo,bandas_na_data,inicio_periodo,agora_local)
-            if modo=='Comparar todos':
+            if modo=='Comparar pesos 3.0 × 3.1':
+                res=comparar_pesos_rolling(codigo,hist,str(inicio),aporte,custo,selic,hoje);st.caption('Comparação de pesos dos horizontes do Opportunity, limiar 70; não valida o Decision integral nem usa fundamentos atuais como históricos.')
+            elif modo=='Comparar todos':
                 res=comparar(codigo,hist,str(inicio),['Rolling GARCH','Automático','Fixo','Dinâmico'],aporte,custo,funcoes,selic,hoje)
             else:res={modo:simular(codigo,hist,str(inicio),modo,aporte,custo,funcoes,selic,hoje)}
             curvas={}; resumo=[]; arquivos=[]
             for m,df in res.items():
                 curvas[m]=df.set_index('data').patrimonio_sinal;curvas['Aporte periódico']=df.set_index('data').patrimonio_dca
-                resumo.append(dict(Método=m,Início=df.data.iloc[0],Fim=df.data.iloc[-1],Base=df.base.iloc[0],Patrimônio=df.patrimonio_sinal.iloc[-1],DCA=df.patrimonio_dca.iloc[-1],Aportes=df.aporte_acumulado.iloc[-1],Caixa=df.caixa_sinal.iloc[-1],Compras=int(df.compra_sinal.sum()),Sinais_válidos=int(df.z.notna().sum()),Pregões=len(df)))
+                resumo.append(dict(Método=m,Início=df.data.iloc[0],Fim=df.data.iloc[-1],Base=df.base.iloc[0],Patrimônio=df.patrimonio_sinal.iloc[-1],DCA=df.patrimonio_dca.iloc[-1],Aportes=df.aporte_acumulado.iloc[-1],Caixa=df.caixa_sinal.iloc[-1],Compras=int(df.compra_sinal.sum()),Sinais_válidos=int(df.get('opportunity',df.z).notna().sum()),Pregões=len(df)))
                 arquivos.append(df.assign(metodo=m))
             st.line_chart(pd.DataFrame(curvas));st.dataframe(pd.DataFrame(resumo),width='stretch');st.download_button('Exportar backtest',pd.concat(arquivos).to_csv(index=False).encode('utf-8-sig'),'backtest.csv','text/csv')
         except Exception as e:st.error(str(e))
@@ -1989,14 +2024,19 @@ def main() -> None:
     if ativo:
         renderizar_grafico(ativo)
     else:
-        pagina=st.radio('ETF Decision Radar Brasil 3.0',['Radar GARCH','Fundamentos','Decision Radar','Portfólio','Renda fixa','Backtest'],horizontal=True,key='pagina_v3')
+        pagina=st.radio('ETF Decision Radar Brasil 3.1',['Central de Decisão','Radar GARCH','Fundamentos','Decision Radar','Portfólio','Renda fixa','Backtest'],horizontal=True,key='pagina_v3')
         hoje=agora_local().normalize()
-        if pagina=='Radar GARCH':renderizar_tabela()
+        if pagina=='Central de Decisão':render_central(hoje,limpar_caches_e_atualizar)
+        elif pagina=='Radar GARCH':renderizar_tabela()
         elif pagina=='Fundamentos':render_fundamentos(hoje)
         elif pagina=='Decision Radar':
-            selecionar_modo();render_decision(hoje)
-        elif pagina=='Portfólio':render_portfolio(hoje)
-        elif pagina=='Renda fixa':render_comparador(hoje)
+            render_decision(hoje)
+        elif pagina=='Portfólio':
+            render_portfolio_auto(hoje)
+            if st.toggle('Planejamento manual e análise avançada (opcional)'):render_portfolio(hoje)
+        elif pagina=='Renda fixa':
+            render_renda_auto(hoje)
+            if st.toggle('Simulador manual avançado (opcional)'):render_comparador(hoje)
         else:render_backtest_ui()
 
 

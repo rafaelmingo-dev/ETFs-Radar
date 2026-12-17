@@ -4,6 +4,7 @@ import io, math, zipfile
 import numpy as np
 import pandas as pd
 import requests
+from data_sources import bloco_contiguo, base_ajustada
 
 MIN_RETORNOS = 21
 LAMBDA_EWMA = .94
@@ -19,21 +20,21 @@ def limpar_ohlc(df, hoje):
     obrig = ['Open','High','Low','Close']
     if not set(obrig).issubset(df.columns):
         raise ValueError('OHLC incompleto')
-    df = df[[c for c in obrig + ['Adj Close','Volume'] if c in df.columns]].apply(pd.to_numeric, errors='coerce')
+    df = df[[c for c in obrig + ['Adj Close','Volume','Volume financeiro','Negócios','Quantidade'] if c in df.columns]].apply(pd.to_numeric, errors='coerce')
     df.index = pd.DatetimeIndex(pd.to_datetime(df.index)).tz_localize(None).normalize()
-    df = df.loc[~df.index.duplicated(keep='last')].sort_index()
+    df = df.sort_index(kind='stable')
     valido = np.isfinite(df[obrig]).all(axis=1) & (df[obrig] > 0).all(axis=1)
     valido &= df.High.ge(df[['Open','Close','Low']].max(axis=1)) & df.Low.le(df[['Open','Close','High']].min(axis=1))
     df = df.loc[valido & (df.index <= pd.Timestamp(hoje).normalize())]
+    df=df.loc[~df.index.duplicated(keep='last')]
     if df.empty: raise ValueError('Nenhuma cotação OHLC válida')
     return df
 
 
 def retornos_log(df, ajustado=False):
-    coluna = 'Close'
-    if ajustado and 'Adj Close' in df and df['Adj Close'].notna().all() and (df['Adj Close'] > 0).all():
-        coluna = 'Adj Close'
-    s = df[coluna].astype(float)
+    df=bloco_contiguo(df)
+    if df.empty: return pd.Series(dtype=float)
+    s=base_ajustada(df)[0] if ajustado else df.Close.astype(float)
     return (100*np.log(s/s.shift())).replace([np.inf,-np.inf],np.nan).dropna()
 
 
@@ -114,7 +115,7 @@ def z_score(preco,banda):
 
 def parse_cotahist(conteudo, codigos):
     """Layout B3, registro 01, mercado 010, moeda BRL, fator de cotação."""
-    rows=[]; ativos=set(codigos)
+    rows=[]; ativos=set(codigos); recusados=0
     with zipfile.ZipFile(io.BytesIO(conteudo)) as z:
         nomes=[n for n in z.namelist() if n.lower().endswith('.txt')]
         if not nomes: raise ValueError('COTAHIST sem TXT')
@@ -124,11 +125,15 @@ def parse_cotahist(conteudo, codigos):
                     if len(linha)<245 or linha[:2]!=b'01' or linha[24:27]!=b'010': continue
                     codigo=linha[12:24].decode('latin1').strip()
                     if codigo not in ativos or linha[52:56].strip()!=b'R$': continue
-                    fator=int(linha[210:217]);
-                    if fator<=0: continue
-                    precos=[int(linha[a:a+13])/100/fator for a in (56,69,82,108)]
-                    rows.append((codigo,linha[2:10].decode(),*precos,int(linha[170:188])/100))
-    df=pd.DataFrame(rows,columns=['Ativo','Data','Open','High','Low','Close','Volume financeiro'])
+                    try:
+                        fator=int(linha[210:217])
+                        if fator<=0: raise ValueError('fator inválido')
+                        precos=[int(linha[a:a+13])/100/fator for a in (56,69,82,108)]
+                        optional=lambda x: int(x) if x.strip().isdigit() else np.nan
+                        rows.append((codigo,linha[2:10].decode(),*precos,int(linha[170:188])/100,optional(linha[147:152]),optional(linha[152:170])))
+                    except (ValueError,UnicodeError): recusados+=1
+    df=pd.DataFrame(rows,columns=['Ativo','Data','Open','High','Low','Close','Volume financeiro','Negócios','Quantidade'])
+    df.attrs['registros_recusados']=recusados
     if not df.empty: df['Data']=pd.to_datetime(df.Data,format='%Y%m%d')
     return df
 

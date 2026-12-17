@@ -42,6 +42,10 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 from arch import arch_model
+from data_sources import diagnosticar, sessoes, bloco_contiguo
+from etf_scoring import opportunity_score, opportunity_partial
+from decision_ui import render_fundamentos, render_decision, render_portfolio, render_comparador
+from rolling_garch import avaliar as rolling_avaliar, serie_historica as rolling_serie, HORIZONTES
 from radar_core import (MIN_RETORNOS, SELIC_ETFS, limpar_ohlc, retornos_log, ajustar_modelo,
     prever_variancias, serie_previsao_21, niveis_bandas, z_score, baixar_cotahist, baixar_selic)
 
@@ -58,7 +62,7 @@ warnings.filterwarnings("ignore")
 # ============================================================
 
 st.set_page_config(
-    page_title="GARCH Radar Brasil",
+    page_title="ETF Decision Radar Brasil 3.0",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -212,7 +216,7 @@ ERRO_CALENDARIO_B3 = None
 
 if xcals is not None:
     try:
-        CAL_B3 = xcals.get_calendar("BVMF")
+        CAL_B3 = xcals.get_calendar("BVMF", start="2000-01-01", end="2040-12-31")
     except Exception as erro:
         ERRO_CALENDARIO_B3 = str(erro)
 else:
@@ -498,7 +502,7 @@ def selic_cache(hoje):
 def baixar_historico_diario(codigo: str) -> pd.DataFrame:
     ticker = ticker_yahoo(codigo)
     hoje = agora_local().normalize()
-    erros=[]
+    erros=[]; candidatos=[]
     for nome, obter in [
         ('Yahoo Finance/download', lambda: yf.download(ticker,period=f'{HISTORICO_ANOS}y',interval='1d',auto_adjust=False,actions=False,progress=False,threads=False,timeout=12)),
         ('Yahoo Finance/history', lambda: yf.Ticker(ticker).history(period='max',interval='1d',auto_adjust=False,actions=False,timeout=12,raise_errors=True))]:
@@ -507,7 +511,10 @@ def baixar_historico_diario(codigo: str) -> pd.DataFrame:
             df=df.loc[df.index >= hoje-pd.DateOffset(years=HISTORICO_ANOS)].copy()
             if df.empty: raise ValueError('Histórico fora do intervalo')
             df.attrs.update(fonte=nome, avisos=erros, ajustado='Adj Close' in df and df['Adj Close'].notna().all())
-            return df
+            q=diagnosticar(df,hoje); candidatos.append(df)
+            if q['calendario'] and q['atraso']<=1 and q['cobertura']>=.97:
+                return df
+            erros.append(f'{nome}: cobertura {q["cobertura"]:.1%}; atraso {q["atraso"]}; tentando alternativa')
         except Exception as e: erros.append(f'{nome}: {e}')
     # Fonte independente oficial. Não emenda séries ajustadas e brutas.
     partes=[]
@@ -521,13 +528,19 @@ def baixar_historico_diario(codigo: str) -> pd.DataFrame:
         if todos.empty: continue
         df=todos.loc[todos.Ativo.eq(codigo)].set_index('Data')
         if not df.empty: partes.append(df)
-        elif partes: break # primeiro ano anterior sem negócios após localizar a série
-    if not partes: raise ValueError(' | '.join(erros+['B3: nenhum negócio encontrado']))
+        # Não encerra em um ano vazio: pode haver lacuna de publicação.
+    if not partes:
+        if candidatos:
+            melhor=max(candidatos,key=lambda d:(d.index.max(),len(d))); melhor.attrs['avisos']=erros; return melhor
+        raise ValueError(' | '.join(erros+['B3: nenhum negócio encontrado']))
     df=limpar_ohlc(pd.concat(partes),hoje)
     df=df.loc[df.index>=hoje-pd.DateOffset(years=HISTORICO_ANOS)].copy()
     if df.empty: raise ValueError('B3 sem preços válidos no intervalo')
     df.attrs.update(fonte='B3 COTAHIST (fechamento bruto)',avisos=erros,ajustado=False)
-    return df
+    candidatos.append(df)
+    melhor=max(candidatos,key=lambda d:(d.index.max(),diagnosticar(d,hoje).get('cobertura',0),len(d)))
+    melhor.attrs['avisos']=erros
+    return melhor
 
 
 def baixar_preco_mais_recente(codigo, historico):
@@ -726,12 +739,12 @@ def obter_ajuste_garch(codigo,historico,data_corte,ajustes_cache):
     data_corte=pd.Timestamp(data_corte).normalize()
     chave=(codigo,data_corte.isoformat())
     if chave in ajustes_cache: return ajustes_cache[chave]
-    treino=historico.loc[historico.index < data_corte]
-    retornos=retornos_log(treino,ajustado=False)
+    treino=bloco_contiguo(historico.loc[historico.index < data_corte])
+    retornos=retornos_log(treino,ajustado=True)
     if len(retornos)<MIN_RETORNOS: raise ValueError(f'{len(retornos)} retornos antes de {data_corte:%d/%m/%Y}; mínimo técnico {MIN_RETORNOS}.')
     base=ajustar_modelo(retornos,arch_model)
     base.update(preco_base=float(treino.Close.iloc[-1]),data_base=treino.index[-1],data_corte=data_corte,
-                mu_dinamico=float(retornos.tail(252).mean()),referencia='Média dos últimos até 252 retornos log de preço',modelo_dinamico=base['modelo'])
+                mu_dinamico=float(retornos.tail(252).mean()),referencia='Média dos últimos até 252 retornos log (ajustados se disponíveis)',modelo_dinamico=base['modelo'])
     # Selic é referência econômica, não promessa de remuneração nem benchmark oficial do ETF.
     # Ajuste adicional sobre desvios em relação à Selic, preservando o modelo fixo.
     if codigo in SELIC_ETFS:
@@ -740,10 +753,11 @@ def obter_ajuste_garch(codigo,historico,data_corte,ajustes_cache):
         if erro is None and not selic.empty:
             # Exclui o último dia conhecido do benchmark por prudência quanto à publicação.
             selic=selic.iloc[:-1]
-            soma=selic.cumsum().reindex(selic.index.union(treino.index)).sort_index().ffill().reindex(treino.index)
-            taxas=soma.diff().reindex(retornos.index)
-            taxas=taxas.loc[taxas.index<=selic.index.max()] if not selic.empty else taxas.iloc[:0]
-            residuos=(retornos-taxas).dropna()
+            taxas=selic.reindex(retornos.index)
+            alinhado=pd.concat([retornos.rename('r'),taxas.rename('s')],axis=1)
+            alinhado=alinhado.loc[alinhado.index<=selic.index.max()]
+            if alinhado.s.isna().any(): alinhado=alinhado.loc[alinhado.index>alinhado.index[alinhado.s.isna()][-1]]
+            residuos=(alinhado.r-alinhado.s).dropna()
             if len(residuos)>=MIN_RETORNOS and len(residuos)>=.9*len(retornos):
                 try:
                     desvios=ajustar_modelo(residuos,arch_model)
@@ -921,7 +935,7 @@ def analisar_status(
         proxima = "-1,5σ"
         distancia = distancia_inferior
 
-    if (abs(z_score(preco, bandas)) >= 1.25 if bandas.get("modo") == "Dinâmico" else distancia <= LIMIAR_PROXIMO_PCT):
+    if (abs(z_score(preco, bandas)) >= 1.25 if bandas.get("modo") in ('Dinâmico','Rolling GARCH') else distancia <= LIMIAR_PROXIMO_PCT):
         return f"🟠 PRÓXIMO {proxima}", proxima, distancia, 2
 
     return "🟢 NORMAL", proxima, distancia, 3
@@ -988,8 +1002,8 @@ def prioridade_geral(
 # ============================================================
 
 def inicializar_estado() -> None:
-    if st.session_state.get("versao_motor") != "2.0":
-        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas"):
+    if st.session_state.get("versao_motor") != "3.0":
+        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas", "modo_interface", "versao_motor"):
             st.session_state.pop(chave, None)
     valores_padrao = {
         "radar": None,
@@ -1003,7 +1017,7 @@ def inicializar_estado() -> None:
         "modo_bandas": "Automático",
         "diagnosticos": {},
         "bandas_brutas": {},
-        "versao_motor": "2.0",
+        "versao_motor": "3.0",
     }
 
     for chave, valor in valores_padrao.items():
@@ -1043,19 +1057,58 @@ def atualizar_dados():
     barra.empty(); mensagem.empty()
     return recalcular_visao()
 
+@st.cache_data(ttl=CACHE_CALCULOS_SEGUNDOS,show_spinner=False,max_entries=100)
+def rolling_atual_cache(codigo,hist,hoje):
+    hist=hist.loc[hist.index<pd.Timestamp(hoje)].copy()
+    resultado={}; cache={}
+    selic=selic_cache(hoje)[0] if codigo in SELIC_ETFS else None
+    for t in PERIODOS_CALCULO:
+        try:
+            if hist.empty: raise ValueError('Sem fechamento completo')
+            b=rolling_avaliar(hist,hist.index[-1],t,cache,selic,arch_model)
+            resultado[t]=dict(bandas=b,erro=None)
+        except Exception as e: resultado[t]=dict(bandas=None,erro=str(e))
+    return resultado
+
+@st.cache_data(ttl=CACHE_CALCULOS_SEGUNDOS,show_spinner=False,max_entries=30)
+def rolling_hist_cache(codigo,hist,inicio,fim,tipos,hoje):
+    selic=selic_cache(hoje)[0] if codigo in SELIC_ETFS else None
+    return rolling_serie(hist.loc[hist.index<pd.Timestamp(hoje)],inicio,fim,tipos,selic,arch_model)
+
 def recalcular_visao():
     linhas=[]; bandas_atuais={}
     for codigo,info in ATIVOS.items():
         p=st.session_state.precos[codigo]; preco=p['preco']; h=st.session_state.hybrid_rank_atuais[codigo]; d=st.session_state.diagnosticos[codigo]
         modo=st.session_state.modo_bandas
         resultados={}
+        hist=st.session_state.historicos[codigo]
+        qualidade=diagnosticar(hist,agora_local())
+        rolling=modo=='Rolling GARCH'
+        if rolling and not hist.empty:
+            br=rolling_atual_cache(codigo,hist,agora_local().normalize().isoformat())
+        else: br=st.session_state.bandas_brutas[codigo]
         for t in PERIODOS_CALCULO:
-            b=st.session_state.bandas_brutas[codigo][t]; erro=b['erro']
-            try: vista=bandas_na_data(b['bandas'],p['momento'],modo) if b['bandas'] is not None and pd.notna(p['momento']) else None
+            b=br[t]; erro=b['erro']
+            try: vista=b['bandas'] if rolling else bandas_na_data(b['bandas'],p['momento'],modo) if b['bandas'] is not None and pd.notna(p['momento']) else None
             except Exception as e: vista=None; erro=str(e)
-            if pd.notna(p['momento']) and len(datas_sessoes(p['momento'].normalize()+pd.Timedelta(days=1),agora_local().normalize()))>3:
+            if not rolling and pd.notna(p['momento']) and len(datas_sessoes(p['momento'].normalize()+pd.Timedelta(days=1),agora_local().normalize()))>3:
                 vista=None; erro='Cotação defasada em mais de três pregões; sinal suspenso.'
-            resultados[t]=calcular_resultado_horizonte(preco,vista,erro)
+            aval=preco
+            if vista is not None:
+                if rolling: aval=vista['preco']
+                if hist.empty or not qualidade['calendario']:
+                    vista=None; erro='Calendário não confirmado; sinal suspenso.'
+                elif qualidade['atraso']>1 or (rolling and len(sessoes(vista['data_alvo']+pd.Timedelta(days=1),agora_local().normalize()-pd.Timedelta(days=1)))>1):
+                    vista=None; erro='Histórico defasado; sinal suspenso.'
+                elif not rolling and len(sessoes(vista['data_base']+pd.Timedelta(days=1),p['momento'].normalize()-pd.Timedelta(days=1)).difference(hist.index))>0:
+                    vista=None; erro='Lacuna entre âncora e cotação; sinal suspenso.'
+                elif not rolling and 'Adj Close' in hist:
+                    j=hist.loc[(hist.index>=vista['data_base']) & (hist.index<=p['momento'].normalize())]
+                    f=j['Adj Close']/j.Close
+                    if len(f)>1 and (f.isna().any() or (f/f.iloc[0]-1).abs().max()>.0001):
+                        vista=None; erro='Evento/ajuste na janela; use Rolling GARCH.'
+            resultados[t]=calcular_resultado_horizonte(aval,vista,erro)
+            resultados[t]['preco_avaliado']=aval
         bandas_atuais[codigo]={t:r['bandas'] for t,r in resultados.items()}
         prioridade,distancia=prioridade_geral(resultados)
         linha={'Ativo':codigo,'Empresa':info['nome'],'Setor':info['setor'],'Moeda':info['moeda'],'Preço atual':preco,
@@ -1064,9 +1117,15 @@ def recalcular_visao():
             'Vol 21d':h.get('vol_hibrida_atual_pct_21d',np.nan),'Modo':modo_ativo(codigo,modo),
             '_prioridade':prioridade,'_distancia_ordenacao':distancia}
         for t,r in resultados.items():
-            prefix=t.title(); linha.update({prefix+' Banda':r['proxima'],prefix+' Distância':r['distancia'],prefix+' Status':r['status'],prefix+' Erro':r['erro'],prefix+' Z':z_score(preco,r['bandas']) if r['ok'] else np.nan})
+            prefix=t.title(); linha.update({prefix+' Banda':r['proxima'],prefix+' Distância':r['distancia'],prefix+' Status':r['status'],prefix+' Erro':r['erro'],prefix+' Z':z_score(r['preco_avaliado'],r['bandas']) if r['ok'] else np.nan})
+        zs=[linha[t.title()+' Z'] for t in PERIODOS_CALCULO]
+        linha['Opportunity Score']=opportunity_score(zs)
+        linha['Opportunity parcial'],linha['Cobertura Opportunity']=opportunity_partial(zs)
+        linha['Cobertura histórico']=qualidade['cobertura']
+        linha['Data sinal']=next((r['bandas'].get('data_alvo',p['momento']) for r in resultados.values() if r['ok']),pd.NaT)
+        linha['Preço sinal']=next((r['preco_avaliado'] for r in resultados.values() if r['ok']),np.nan)
         linhas.append(linha)
-    radar=pd.DataFrame(linhas).sort_values(['_prioridade','_distancia_ordenacao','Ativo']).reset_index(drop=True)
+    radar=pd.DataFrame(linhas).sort_values(['Opportunity Score','Opportunity parcial','_prioridade','_distancia_ordenacao','Ativo'],ascending=[False,False,True,True,True],na_position='last').reset_index(drop=True)
     st.session_state.radar=radar; st.session_state.bandas_atuais=bandas_atuais; st.session_state.versao_tabela+=1
     return radar
 
@@ -1078,6 +1137,8 @@ def limpar_caches_e_atualizar() -> pd.DataFrame:
     calcular_hybrid_rank.clear()
     calcular_bandas_atuais_cacheado.clear()
     calcular_segmentos_historicos_cacheado.clear()
+    rolling_atual_cache.clear()
+    rolling_hist_cache.clear()
     return atualizar_dados()
 
 
@@ -1139,6 +1200,8 @@ def preparar_tabela_exibicao(radar: pd.DataFrame) -> pd.DataFrame:
     )
     for c in ('Observações','Modelo','Modo','Fonte','Data preço'):
         dados[c]=radar[c]
+    for c in ('Opportunity Score','Opportunity parcial','Cobertura Opportunity','Preço sinal','Cobertura histórico'): dados[c]=radar[c].round(3)
+    dados['Data sinal']=radar['Data sinal']
     dados['Vol. híbrida 21d (%)']=radar['Vol 21d'].round(3)
     for t in PERIODOS_CALCULO:
         dados[t+' · Z']=radar[t.title()+' Z'].round(2)
@@ -1264,9 +1327,7 @@ def renderizar_tabela() -> None:
     st.markdown(
         f"""
         <div class="garch-note">
-            <b>Ordenação:</b> os ativos com o sinal mais importante em qualquer
-            horizonte aparecem primeiro. Dentro do mesmo nível de prioridade,
-            aparece primeiro o ativo mais próximo da banda relevante.
+            <b>Ordenação:</b> Opportunity completo primeiro; amostras com horizontes faltantes exibem pontuação parcial e cobertura, em bloco separado; alertas originais mantidos como desempate. Z negativo indica desvio, não preço justo.
             <br><br>
             <b>Hybrid Rank:</b> posição da volatilidade híbrida atual entre a
             mínima e a máxima de até {JANELA_HYBRID_RANK} observações válidas.
@@ -1277,7 +1338,7 @@ def renderizar_tabela() -> None:
             A volatilidade híbrida combina {PESO_GARCH_HIBRIDO:.0%} da
             volatilidade prevista pelo modelo indicado para {HORIZONTE_HIBRIDO_DIAS} dias e
             {PESO_REALIZADA_HIBRIDO:.0%} da volatilidade realizada nos últimos
-            {HORIZONTE_HIBRIDO_DIAS} dias. É uma proxy baseada no histórico do
+            {HORIZONTE_HIBRIDO_DIAS} dias. O rank histórico GARCH usa parâmetros estimados na amostra atual (descritivo, não sinal histórico causal). É uma proxy baseada no histórico do
             ativo; não é IV Rank nem volatilidade implícita observada nas opções.
             <br><br>
             <b>Mensal:</b> usa informações anteriores ao início do mês, ou âncora posterior identificada se a série for curta.
@@ -1350,6 +1411,20 @@ def calcular_segmentos_historicos_cacheado(
 ) -> tuple[dict[str, dict[str, dict[str, list[Any]]]], list[tuple[str, str, str]]]:
     data_inicio = pd.Timestamp(data_inicio_iso)
     data_fim = pd.Timestamp(data_fim_iso)
+    if modo=='Rolling GARCH':
+        df,erros=rolling_hist_cache(codigo,historico,data_inicio_iso,data_fim_iso,tuple(PERIODOS_CALCULO),agora_local().normalize().isoformat())
+        out={}
+        for t in PERIODOS_CALCULO:
+            d=df.loc[df.tipo.eq(t)] if not df.empty else df
+            out[t]={k:{'x':d.data_alvo.tolist(),'y':d[k].tolist(),'texto':[f'{t} • {m} • n={n}' for m,n in zip(d.modelo,d.n)]} if not d.empty else {'x':[],'y':[],'texto':[]} for k,_,_ in NIVEIS_GRAFICO}
+        # Insert None at missing sessions, rather than connecting across failures.
+        for t,levels in out.items():
+            for k,v in levels.items():
+                if not v['x']: continue
+                idx=sessoes(data_inicio,data_fim); series=pd.Series(v['y'],index=v['x']).reindex(idx)
+                v['x']=list(idx); v['y']=series.tolist(); v['texto']=[t]*len(idx)
+        return out,erros
+
 
     ajustes_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
     bandas_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
@@ -1390,7 +1465,16 @@ def calcular_segmentos_historicos_cacheado(
             if x1<x0: continue
             datas=[d for d in bandas['sessoes'] if x0<=d<=x1]
             if not datas: continue
-            vistas=[bandas_na_data(bandas,d,modo) for d in datas]
+            vistas=[]
+            for d in datas:
+                try:
+                    j=historico.loc[(historico.index>=bandas['data_base'])&(historico.index<=d)]
+                    if 'Adj Close' in j:
+                        f=j['Adj Close']/j.Close
+                        if f.isna().any() or (f/f.iloc[0]-1).abs().max()>.0001:raise ValueError('Evento na janela calendário')
+                    vistas.append(bandas_na_data(bandas,d,modo))
+                except Exception:
+                    vistas.append({k:np.nan for k,_,_ in NIVEIS_GRAFICO}|{'modelo':'indisponível'})
             for chave,nome_nivel,_ in NIVEIS_GRAFICO:
                 segmentos[chave]['x'].extend(datas+[None])
                 segmentos[chave]['y'].extend([v[chave] for v in vistas]+[None])
@@ -1419,7 +1503,8 @@ def montar_grafico_dois_anos(
 
     agora = agora_local()
     mes_atual = inicio_periodo("MENSAL", agora)
-    data_inicio = mes_atual - pd.DateOffset(months=MESES_GRAFICO - 1)
+    meses=st.session_state.get("meses_rolling",6) if st.session_state.modo_bandas=="Rolling GARCH" else MESES_GRAFICO
+    data_inicio = mes_atual - pd.DateOffset(months=meses - 1)
     data_fim = pd.Timestamp(historico.index.max()).normalize()
     if pd.notna(momento_preco): data_fim=max(data_fim,momento_preco.normalize())
     data_inicio=max(data_inicio,pd.Timestamp(historico.index.min()).normalize())
@@ -1529,7 +1614,7 @@ def montar_grafico_dois_anos(
             hovertemplate=(
                 f"{codigo}<br>"
                 f"Preço atual: {formatar_moeda(preco_atual, codigo)}<br>"
-                f"Momento: {momento_preco.strftime('%d/%m/%Y %H:%M')}"
+                f"Momento: {str(momento_preco)}"
                 "<extra></extra>"
             ),
         )
@@ -1541,7 +1626,7 @@ def montar_grafico_dois_anos(
         title={
             "text": (
                 f"<b>{codigo} — {ATIVOS[codigo]['nome']}</b><br>"
-                f"<sup>Gráfico diário de {MESES_GRAFICO} meses"
+                f"<sup>Gráfico diário de {meses} meses"
                 " • Bandas mensais, semestrais e anuais"
                 f" • Preço atual: {formatar_moeda(preco_atual, codigo)}</sup>"
             ),
@@ -1699,8 +1784,8 @@ def renderizar_resumo_bandas(codigo: str) -> None:
             conteudo = f"""
                 <div style="margin-top:6px;margin-bottom:7px;font-size:12px;font-weight:700;">
                     Volatilidade acumulada: {bandas['vol_pct']:.2f}% • {bandas['modelo']} • n={bandas['n']}<br>
-                    {bandas['modo']} • âncora {bandas['data_base']:%d/%m/%Y} • {"Parcial" if bandas['parcial'] else "Calendário"}<br>
-                    Z: {z_score(st.session_state.precos[codigo]['preco'],bandas):.2f}
+                    {bandas['modo']} • âncora {bandas['data_base']:%d/%m/%Y} • {"Parcial" if bandas['parcial'] else "Móvel" if bandas['modo']=="Rolling GARCH" else "Calendário"}<br>
+                    Z: {z_score(bandas.get('preco',st.session_state.precos[codigo]['preco']),bandas):.2f}
                 </div>
                 {linhas}
             """
@@ -1753,6 +1838,9 @@ def renderizar_grafico(codigo: str) -> None:
     renderizar_diagnostico(codigo)
     renderizar_resumo_hibrido(codigo)
     renderizar_resumo_bandas(codigo)
+    if st.session_state.modo_bandas=='Rolling GARCH':
+        st.selectbox('Meses do gráfico móvel (ajuste diário, custo computacional)',[3,6,12,24],index=1,key='meses_rolling')
+        st.caption('Rolling avaliado no último fechamento completo; preço intradiário é apenas referência.')
     st.radio("Visualização do preço",["Candles","Linha (fechamento)"],key="tipo_grafico",horizontal=True)
 
     with st.spinner(
@@ -1781,21 +1869,49 @@ def renderizar_grafico(codigo: str) -> None:
         except Exception as erro:
             st.error(f"Não foi possível montar o gráfico: {erro}")
 
+    renderizar_z_historico(codigo)
     if st.button('← FECHAR GRÁFICO',key='fechar_inferior',type='primary',use_container_width=True): fechar_grafico()
 
 
+def renderizar_z_historico(codigo):
+    hist=st.session_state.historicos[codigo]
+    if hist.empty:return
+    st.subheader('Z-Score histórico e desvio percentual — Rolling GARCH')
+    if st.session_state.modo_bandas!='Rolling GARCH':
+        st.caption('Selecione Rolling GARCH para calcular as séries móveis; os modos originais permanecem disponíveis.')
+        return
+    meses=st.session_state.get('meses_rolling',6)
+    inicio=max(inicio_periodo('MENSAL',agora_local())-pd.DateOffset(months=meses-1),hist.index.min())
+    fim=pd.Timestamp(hist.index.max()).normalize(); p=st.session_state.precos[codigo]['momento']
+    if pd.notna(p):fim=max(fim,p.normalize())
+    df,erros=rolling_hist_cache(codigo,hist,inicio.isoformat(),fim.isoformat(),tuple(PERIODOS_CALCULO),agora_local().normalize().isoformat())
+    if df.empty:st.warning('Sem amostra suficiente para os horizontes móveis.');return
+    tipo=st.selectbox('Horizonte do Z-Score',list(PERIODOS_CALCULO),key='z_horizonte')
+    d=df.loc[df.tipo.eq(tipo)].sort_values('data_alvo')
+    if d.empty:st.info('Horizonte sem previsões válidas.');return
+    idx=sessoes(inicio,fim); d=d.set_index('data_alvo').reindex(idx)
+    for col,titulo in [('z','Z-Score (desvios-padrão)'),('desvio_pct','Desvio percentual da trajetória (%)')]:
+        fig=go.Figure(go.Scatter(x=d.index,y=d[col],mode='lines',name=titulo,connectgaps=False))
+        fig.add_hline(y=0,line_dash='dot')
+        if col=='z':
+            for lim in [-2,-1.5,1.5,2]:fig.add_hline(y=lim,line_dash='dash',line_color='#64748b')
+            e=d.loc[d.z<=-1.5];fig.add_scatter(x=e.index,y=e.z,mode='markers',name='Desvio negativo ≤ -1,5',marker=dict(color='#22c55e',size=6))
+        fig.update_layout(template='plotly_dark',height=350,title=titulo,margin=dict(l=30,r=20,t=50,b=30));st.plotly_chart(fig,width='stretch')
+    st.download_button('Exportar previsões móveis (CSV)',df.to_csv(index=False).encode('utf-8-sig'),f'{codigo}_rolling.csv','text/csv')
+
 def selecionar_modo():
-    opcoes=['Automático','Fixo','Dinâmico']
+    opcoes=['Automático','Fixo','Dinâmico','Rolling GARCH']
+    if st.session_state.modo_bandas not in opcoes: st.session_state.modo_bandas='Automático'
     escolha=st.radio('Metodologia das bandas',opcoes,index=opcoes.index(st.session_state.modo_bandas),horizontal=True,key='modo_interface')
     if escolha!=st.session_state.modo_bandas:
         st.session_state.modo_bandas=escolha; recalcular_visao()
-    st.caption('Automático: renda fixa dinâmica; demais ativos fixos. Fixo: volatilidade do período inteiro. Dinâmico: retorno esperado e variância acumulada até a data. Desvio não é garantia de reversão.')
+    st.caption('Automático: renda fixa dinâmica; demais ativos fixos. Fixo: volatilidade do período inteiro. Dinâmico: retorno esperado e variância acumulada até a data. Rolling: origens de 21/126/252 pregões, fechamento completo. Desvio não é garantia de reversão.')
 
 
 def renderizar_diagnostico(codigo):
     d=st.session_state.diagnosticos[codigo]; p=st.session_state.precos[codigo]; h=st.session_state.hybrid_rank_atuais[codigo]
     st.write(f"**{codigo}** | {d['observacoes']} candles válidos | {d['fonte']} | Preço: {formatar_moeda(p['preco'],codigo)} ({p['intervalo']}) | Data: {p['momento']}")
-    if pd.notna(d['primeira']): st.caption(f"Histórico: {d['primeira']:%d/%m/%Y} a {d['ultima']:%d/%m/%Y}; retorno híbrido {'ajustado' if d['ajustado'] else 'bruto'}; bandas em preços brutos.")
+    if pd.notna(d['primeira']): st.caption(f"Histórico: {d['primeira']:%d/%m/%Y} a {d['ultima']:%d/%m/%Y}; retorno {'ajustado' if d['ajustado'] else 'bruto'} quando disponível; bandas em preços de negociação; modo calendário pode sofrer eventos.")
     if pd.notna(p['momento']) and (agora_local().normalize()-p['momento'].normalize()).days>4: st.warning('Cotação antiga; não interpretar como preço executável atual.')
     for e in d['erros']+h.get('avisos',[]): st.caption(str(e))
     if h.get('erro'): st.caption('Híbrido: '+str(h['erro']))
@@ -1804,6 +1920,11 @@ def renderizar_diagnostico(codigo):
         else:
             banda=b['bandas']; st.caption(f"{tipo}: {banda['referencia']} | {banda['modelo_fixo']} / {banda['modelo_dinamico']} | n={banda['n']} | {'período parcial' if banda['parcial'] else 'período completo'}")
             for aviso in banda['avisos']: st.caption(aviso)
+    q=diagnosticar(st.session_state.historicos[codigo],agora_local())
+    st.caption(f"Cobertura observada: {q['cobertura']:.1%}; pregões ausentes: {q['lacunas']}; atraso: {q['atraso']}. Não comprova data de estreia.")
+    if st.session_state.modo_bandas=='Rolling GARCH':
+        for tipo,b in st.session_state.bandas_atuais[codigo].items():
+            if b is not None:st.caption(f"{tipo} móvel: {b['data_base']:%d/%m/%Y} → {b['data_alvo']:%d/%m/%Y}; {b['modelo']}; {b['base']}; {b['referencia']}")
     if codigo in SELIC_ETFS:
         hist=st.session_state.historicos[codigo]
         if not hist.empty:
@@ -1822,6 +1943,30 @@ def renderizar_diagnostico(codigo):
 # ============================================================
 # 18. APLICAÇÃO PRINCIPAL
 # ============================================================
+
+def render_backtest_ui():
+    from backtest import simular, comparar
+    st.header('Backtest exploratório — mesmo aporte e execução posterior ao sinal')
+    codigo=st.selectbox('ETF',list(ATIVOS),key='bt_ticker');hist=st.session_state.historicos[codigo]
+    if hist.empty:st.warning('Histórico indisponível');return
+    inicio=st.date_input('Início',value=max(hist.index.min().date(),(agora_local()-pd.DateOffset(years=1)).date()),min_value=hist.index.min().date(),max_value=agora_local().date(),key='bt_inicio')
+    modo=st.selectbox('Método',['Rolling GARCH','Automático','Fixo','Dinâmico','Comparar todos'],key='bt_modo')
+    aporte=st.number_input('Aporte mensal R$',min_value=1.,value=100.,key='bt_aporte');custo=st.number_input('Custo por compra (bps)',min_value=0.,value=0.,key='bt_custo')
+    st.caption('Índice de riqueza ajustado quando disponível (proxy de retorno total); cotas equivalentes fracionárias, caixa sem juros, sem IR. Base bruta identificada quando não há ajuste. Não é recomendação.')
+    if st.button('Executar backtest com histórico carregado'):
+        try:
+            hoje=agora_local().normalize(); selic=selic_cache(hoje.isoformat())[0] if codigo in SELIC_ETFS else None
+            funcoes=(calcular_bandas_periodo,bandas_na_data,inicio_periodo,agora_local)
+            if modo=='Comparar todos':
+                res=comparar(codigo,hist,str(inicio),['Rolling GARCH','Automático','Fixo','Dinâmico'],aporte,custo,funcoes,selic,hoje)
+            else:res={modo:simular(codigo,hist,str(inicio),modo,aporte,custo,funcoes,selic,hoje)}
+            curvas={}; resumo=[]; arquivos=[]
+            for m,df in res.items():
+                curvas[m]=df.set_index('data').patrimonio_sinal;curvas['Aporte periódico']=df.set_index('data').patrimonio_dca
+                resumo.append(dict(Método=m,Início=df.data.iloc[0],Fim=df.data.iloc[-1],Base=df.base.iloc[0],Patrimônio=df.patrimonio_sinal.iloc[-1],DCA=df.patrimonio_dca.iloc[-1],Aportes=df.aporte_acumulado.iloc[-1],Caixa=df.caixa_sinal.iloc[-1],Compras=int(df.compra_sinal.sum()),Sinais_válidos=int(df.z.notna().sum()),Pregões=len(df)))
+                arquivos.append(df.assign(metodo=m))
+            st.line_chart(pd.DataFrame(curvas));st.dataframe(pd.DataFrame(resumo),width='stretch');st.download_button('Exportar backtest',pd.concat(arquivos).to_csv(index=False).encode('utf-8-sig'),'backtest.csv','text/csv')
+        except Exception as e:st.error(str(e))
 
 def main() -> None:
     inicializar_estado()
@@ -1844,7 +1989,15 @@ def main() -> None:
     if ativo:
         renderizar_grafico(ativo)
     else:
-        renderizar_tabela()
+        pagina=st.radio('ETF Decision Radar Brasil 3.0',['Radar GARCH','Fundamentos','Decision Radar','Portfólio','Renda fixa','Backtest'],horizontal=True,key='pagina_v3')
+        hoje=agora_local().normalize()
+        if pagina=='Radar GARCH':renderizar_tabela()
+        elif pagina=='Fundamentos':render_fundamentos(hoje)
+        elif pagina=='Decision Radar':
+            selecionar_modo();render_decision(hoje)
+        elif pagina=='Portfólio':render_portfolio(hoje)
+        elif pagina=='Renda fixa':render_comparador(hoje)
+        else:render_backtest_ui()
 
 
 if __name__ == "__main__":

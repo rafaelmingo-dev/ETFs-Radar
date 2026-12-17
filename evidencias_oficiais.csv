@@ -1,0 +1,13 @@
+ticker,campo,valor,fonte,data_referencia,justificativa
+GPUS11,taxa_global_pct,0.18,https://www.investoetf.com/etf/gpus11/,2026-12-17,"Taxa global divulgada pela gestora; data da consulta, não custo total look-through."
+MUND11,taxa_global_pct,0.19,https://www.investoetf.com/etf/mund11/,2026-12-17,"Taxa global divulgada pela gestora; data da consulta, não custo total look-through."
+WRLD11,taxa_global_pct,0.3,https://www.investoetf.com/etf/wrld11/,2026-12-17,"Taxa global divulgada pela gestora; data da consulta, não custo total look-through."
+GLDX11,taxa_global_pct,0.3,https://www.investoetf.com/etf/gldx11/,2026-12-17,"Taxa global divulgada pela gestora; data da consulta, não custo total look-through."
+USDB11,taxa_global_pct,0.25,https://www.investoetf.com/etf/usdb11/,2026-12-17,"Taxa global divulgada pela gestora; data da consulta, não custo total look-through."
+IVVB11,pl_brl,8677778237,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-12-16,Patrimônio líquido do fundo em BRL informado pela BlackRock.
+IVVB11,nav_brl,454.33,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-12-16,NAV em BRL divulgado pela BlackRock.
+IVVB11,pl_agregado,25.57,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-12-16,Múltiplo preço/lucro publicado pela BlackRock.
+IVVB11,isin,BRIVVBCTF001,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-12-17,Identificador da classe brasileira; data da consulta.
+IVVB11,idade_anos,12.63791923340178,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-12-17,Calculado da constituição em 28/04/2014 divulgada pela gestora.
+IVVB11,tracking_difference_pct,-0.62,https://www.blackrock.com/br/products/251902/ishares-sp-500-fundo-de-investimento-em-cotas-de-fundo-de-indice,2026-09-30,"Retorno NAV total 12,12% menos benchmark 12,74%, 30/09/2025–30/09/2026. Não é tracking error."
+DOLL39,isin,BRDOLLBDR008,https://arquivos.b3.com.br/bdi/download/bdi/2026-01-30/BDI_04-2_20260130_en-Us.pdf#page=45,2026-01-30,Identificador no boletim B3 de 30/01/2026.

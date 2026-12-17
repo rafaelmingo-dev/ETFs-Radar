@@ -9,8 +9,43 @@ test_fallback_convergencia (test_radar.TestRadar.test_fallback_convergencia) ...
 test_ohlc (test_radar.TestRadar.test_ohlc) ... ok
 test_retorno (test_radar.TestRadar.test_retorno) ... ok
 test_universo (test_radar.TestRadar.test_universo) ... ok
+test_app_radar_graph_and_fundamentos (test_radar_v3.TestIntegracaoMock.test_app_radar_graph_and_fundamentos) ... ok
+test_backtest_execucao_posterior (test_radar_v3.TestV3.test_backtest_execucao_posterior) ... ok
+test_backtest_rolling (test_radar_v3.TestV3.test_backtest_rolling) ... ok
+test_cadastro (test_radar_v3.TestV3.test_cadastro) ... ok
+test_causalidade (test_radar_v3.TestV3.test_causalidade) ... ok
+test_cdb_etf (test_radar_v3.TestV3.test_cdb_etf) ... ok
+test_contribuicao (test_radar_v3.TestV3.test_contribuicao) ... ok
+test_cotas (test_radar_v3.TestV3.test_cotas) ... ok
+test_decision_gate (test_radar_v3.TestV3.test_decision_gate) ... ok
+test_duplicata_valida_prevalece (test_radar_v3.TestV3.test_duplicata_valida_prevalece) ... ok
+test_evidencia_invalida (test_radar_v3.TestV3.test_evidencia_invalida) ... ok
+test_evidencias_validas (test_radar_v3.TestV3.test_evidencias_validas) ... ok
+test_fundamentos_sem_historico (test_radar_v3.TestV3.test_fundamentos_sem_historico) ... ok
+test_giro (test_radar_v3.TestV3.test_giro) ... ok
+test_giro_proxy (test_radar_v3.TestV3.test_giro_proxy) ... ok
+test_ir_fronteiras (test_radar_v3.TestV3.test_ir_fronteiras) ... ok
+test_lacuna (test_radar_v3.TestV3.test_lacuna) ... ok
+test_nav_tracking (test_radar_v3.TestV3.test_nav_tracking) ... ok
+test_numero_br (test_radar_v3.TestV3.test_numero_br) ... ok
+test_original_funcoes (test_radar_v3.TestV3.test_original_funcoes) ... ok
+test_overlap (test_radar_v3.TestV3.test_overlap) ... ok
+test_proposta (test_radar_v3.TestV3.test_proposta) ... ok
+test_qualidade (test_radar_v3.TestV3.test_qualidade) ... ok
+test_risco (test_radar_v3.TestV3.test_risco) ... ok
+test_rolagem (test_radar_v3.TestV3.test_rolagem) ... ok
+test_rolling_evento (test_radar_v3.TestV3.test_rolling_evento) ... ok
+test_rolling_horizontes (test_radar_v3.TestV3.test_rolling_horizontes) ... ok
+test_rolling_sem_horizonte (test_radar_v3.TestV3.test_rolling_sem_horizonte) ... ok
+test_rolling_sem_lacuna (test_radar_v3.TestV3.test_rolling_sem_lacuna) ... ok
+test_score_ausente (test_radar_v3.TestV3.test_score_ausente) ... ok
+test_score_direcao (test_radar_v3.TestV3.test_score_direcao) ... ok
+test_serie_historica (test_radar_v3.TestV3.test_serie_historica) ... ok
+test_volume_preservado (test_radar_v3.TestV3.test_volume_preservado) ... ok
 
 ----------------------------------------------------------------------
-Ran 11 tests in 0.056s
+Ran 44 tests in 2.475s
 
 OK
+
+Escopo: testes locais com fixtures matemáticas e integração simulada; não são dados de mercado. 11 testes originais + 33 novos. Ambiente: pandas 2.2.3, numpy 2.3.5, exchange_calendars 4.13.1, scipy 1.17.0, plotly 6.5.2, lxml 6.1.1. Streamlit, yfinance e arch ausentes. Rede HTTP direta indisponível. Não houve backtest real, ajuste ARCH real ou implantação Streamlit.

@@ -1,7 +1,2 @@
-ETAPA 1 — ARQUIVOS PRONTOS
-Extraia o ZIP. Preserve todos os arquivos, inclusive radar_core.py e .streamlit/config.toml.
-ETAPA 2 — GITHUB
-Crie um repositório novo ou atualize o repositório de ETFs existente. Faça upload dos arquivos extraídos na raiz. Confirme Commit changes.
-ETAPA 3 — STREAMLIT
-Repository: seu repositório; Branch: main; Main file path: app.py; Python: 3.12.
-Confira Diagnóstico completo dos 18 ativos após a primeira atualização.
+ETF Decision Radar Brasil 3.0 — ATUALIZAÇÃO
+Não crie novo GitHub ou Streamlit. Extraia o ZIP, envie todos os arquivos visíveis na raiz do repositório atual ETFs-Radar, branch main, e confirme Commit changes. As configurações ocultas .streamlit/config.toml e .gitignore são idênticas às do ZIP original: mantenha-as no repositório. Main file path: app.py; Python 3.12. Consulte README.md. O ZIP de auditoria anterior não deve ser enviado ao GitHub.

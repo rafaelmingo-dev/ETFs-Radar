@@ -1,42 +1,71 @@
-# GARCH Radar ETFs Brasil — v2.0
+# ETF Decision Radar Brasil 3.0
 
-Radar de 17 ETFs e 1 BDR de ETF negociados na B3, em reais. Mantém o universo original, três horizontes (mensal, semestral e anual), bandas ±1,5σ e ±2σ, Hybrid Rank, Hybrid Percentil, atualização, ordenação e gráficos de até 24 meses.
+Evolução do projeto `ETFs-Radar` publicado no GitHub e Streamlit. Base: ZIP do usuário `ETFs-Radar-main.zip`, commit `b47e75ebdcaa4512211164a56d97efab9dd80841`. Mantém os 17 ETFs e 1 BDR de ETF da B3, sem inclusão fictícia de ativos. Não administra patrimônio nem executa ordens. Software analítico experimental; não constitui recomendação ou garantia de retorno.
 
-## Instalação / publicação
+## Atualização no mesmo repositório
 
-Extraia o ZIP. Envie **todos** os arquivos (incluindo `radar_core.py` e `.streamlit/config.toml`) à raiz do repositório GitHub. Não envie apenas o ZIP. O `.gitignore` pode estar oculto. Para atualizar o app existente, use o mesmo repositório e confirme as substituições. Para um novo app, crie outro repositório.
+1. Extraia o ZIP da versão 3.0.
+2. No **mesmo repositório** `rafaelmingo-dev/ETFs-Radar`, use Add file → Upload files e selecione todos os arquivos visíveis do ZIP, na raiz. Confirme a substituição dos arquivos existentes. Os ocultos `.streamlit/config.toml` e `.gitignore` são idênticos à versão do GitHub e podem permanecer como estão.
+3. Commit changes na branch `main`. Não crie outro repositório nem apague o app existente.
+4. Abra o Streamlit existente. Main file path `app.py`, Python 3.12. Se necessário, Manage app → Reboot app.
+5. No primeiro teste, mantenha Automático; verifique 18 linhas, fontes, datas e erros. Depois selecione Rolling GARCH, abra um ETF, verifique os três horizontes e os gráficos de Z e desvio. Em ETF recente, horizontes longos poderão estar indisponíveis corretamente.
+6. Se houver falha, preserve o log do Streamlit; volte ao commit anterior caso necessário. O ZIP original não foi alterado.
 
-No Streamlit Community Cloud: Repository = seu repositório; Branch = main; Main file path = app.py; Python = 3.12. As dependências são instaladas pelo requirements.txt. Não requer chaves API.
+## Páginas
 
-Localmente: `python -m pip install -r requirements.txt` e `streamlit run app.py`. Testes: `python -m unittest -v test_radar`.
+- **Radar GARCH**: preços, histórico, indicadores híbridos 70/30 de 21 pregões, volatilidade absoluta, status, distâncias, Z, origem/fonte, cobertura, oportunidade completa/parcial. Seleção de linha abre gráfico. Candles/linha, fechar em cima/embaixo, CSV. Modos Automático, Fixo, Dinâmico e Rolling GARCH.
+- **Fundamentos**: fichas dos 18, registro documental com links, taxa de administração e taxa global separadas, métricas de liquidez e risco, política de rendimentos quando confirmada, importação de evidência e série NAV/benchmark. A consulta B3 por botão é opcional e pode não retornar campos. O CSV `evidencias_oficiais.csv` inclui dados pontuais reais, com data e fonte; não é feed ao vivo.
+- **Decision Radar**: Quality, Opportunity, adequação a prazo e contribuição à carteira. Defina horizonte, perda tolerada e filtro de acumulação. Para Decision, selecione Rolling GARCH e defina pesos e alvos em Portfólio. Não há nota completa por imputação. A nota parcial é apenas cobertura descritiva.
+- **Portfólio**: capital inicial editável R$ 30.000, reserva separada, alvos por classe, pesos existentes e propostos, cotas inteiras, residual, comparação por classe, risco/correlação e sobreposição. Salve alvos (100%) e posição atual (até 100%), proposta pode ser 0 até completar. Proposta por classe usa somente Decision completo e não força seleção. CSV de holdings oficial opcional para sobreposição exata. Sessão não é persistência financeira.
+- **Renda fixa**: cenários ETF × CDB × LCI/LCA × Tesouro, IR, taxas, custo, prazo e vencimento, equivalente CDI. Taxas de ofertas e cenário são entradas do usuário, não cotações de bancos. Pode consultar CDI efetivo SGS 12 no período histórico do ETF; não desconta taxa do ETF novamente do retorno observado.
+- **Backtest**: seleciona método ou compara todos em intervalo comum a partir da primeira data elegível. Sinal no fechamento e execução teórica no fechamento seguinte; mesmos aportes e custo. Exporta CSV. Não há resultados embutidos.
 
-## Fontes de dados
+## Metodologia quantitativa
 
-1. Yahoo Finance (via yfinance): download diário de até 10 anos; segunda tentativa via history(period=max), com corte em 10 anos; cotação intradiária quando disponível.
-2. B3 COTAHIST anual, mercado à vista, moeda BRL: fonte alternativa se Yahoo não devolver série válida. Usa preços brutos oficiais, não ajustados por proventos. Não emenda Yahoo ajustado com B3 bruto. A disponibilidade depende de rede, cobertura e publicação. O download anual pode ser pesado.
-3. BCB SGS 11: Selic efetiva diária, referência econômica para LFTS11 e LLFT11. Não é garantia de rendimento nem substitui índice oficial específico do fundo.
+Máximo de dez anos de histórico, sem mínimo para exibição. Yahoo Finance (`.SA`), COTAHIST B3 alternativo; séries independentes, sem mesclar preços brutos e ajustados. A consulta alternativa é acionada por histórico ruim (cobertura abaixo de 97% ou atraso >1 sessão, ou falha). Cobertura mede o intervalo desde a primeira observação, não garante cobertura desde a estreia. O melhor histórico disponível é escolhido por data, cobertura e extensão; fonte e avisos são mantidos. COTAHIST anual pode ser pesado. Calendário BVMF 2000–2040; o radar original conserva fallback de dias úteis para visualização, mas sinais móveis e retornos não são liberados sem calendário válido.
 
-Referências: https://www.b3.com.br/pt_br/market-data-e-indices/servicos-de-dados/market-data/historico/mercado-a-vista/cotacoes-historicas/ ; https://dadosabertos.bcb.gov.br/dataset/11-taxa-de-juros---selic .
+Ajustes usam o último bloco de pregões consecutivos. Não interpolam preços, não tratam retorno de múltiplos pregões como um só. GARCH(2,2) a partir de 252 retornos; GARCH(1,1) a partir de 100; EWMA 0,94 a partir de 21 ou se GARCH falhar. Verifica convergência, persistência e variâncias positivas. Limites são heurísticos. Preço/volume podem existir sem sinal.
 
-Não há cotação fictícia, interpolação, preenchimento artificial de histórico ou API de demonstração no aplicativo. Candles inválidos são descartados; preço mais recente e fonte são identificados. Preços podem estar atrasados. Se nenhuma fonte devolver dados, mantém o ativo na tabela com diagnóstico, sem inventar números. Cache de dados: 6h; cálculos: 24h; botão Atualizar limpa os caches. A série de preço bruto pode refletir desdobramentos e proventos; o radar não valida automaticamente todos os eventos corporativos ou lacunas de pregões.
+Bandas calendário originais continuam disponíveis. O modo Fixo usa variância de todo período; Dinâmico usa drift e variância acumulada. Treino usa retorno ajustado quando disponível, e janela com mudança de fator de ajuste bloqueia sinal calendário. Sem ajuste, preço bruto é identificado e sujeito a eventos. Rolling GARCH usa origem o=t-H, H=21/126/252 sessões; treina até o fechamento da origem, e o alvo é apenas avaliação. Previsão da variância diária agregada em escala decimal; centro geométrico = P0 × exp(H μ/100), bandas = centro × exp(±k σ), z=ln(Pt/centro)/σ. Ajuste de escala por fator Adj Close/Close do alvo é operação de evento conhecido na avaliação, não ajuste de parâmetros com o preço-alvo. Exige origem e alvo e ausência de lacunas na janela. Retorno ajustado Yahoo é proxy de retorno total, sujeito a revisões, não base point-in-time arquivada. B3 bruto não garante correção de eventos.
 
-## Modelos e interpretação
+LFTS11/LLFT11: Selic SGS 11 como referência econômica quando cobertura suficiente; usa apenas datas anteriores à origem, fallback média histórica com identificação. Para outros ETFs, média de até 252 retornos, não projeção garantida. Rolling atual usa último fechamento completo (exclui o dia corrente inclusive após o pregão, por prudência). O preço intradiário mostrado é separado. Gráfico móvel padrão 6 meses, opção 3/12/24, custo de ajuste diário sob demanda. Os três horizontes não são encurtados artificialmente. Bandas móveis não prometem ausência total de saltos. ±2σ não significa intervalo de confiança calibrado de 95%.
 
-- Não exige 500 observações para exibir ativos. Usa o máximo disponível até dez anos. Mínimo de 21 retornos para estimar volatilidade; 252+ tenta GARCH(2,2), 100–251 tenta GARCH(1,1), abaixo disso usa EWMA. GARCH(1,1) e EWMA são alternativas em caso de falha de ajuste. Verifica convergência, parâmetros, persistência e variâncias; reescala retornos para melhorar estabilidade numérica. Limites são escolhas de projeto, não garantias de robustez.
-- Hybrid: 70% volatilidade prevista pelo modelo utilizado, 30% volatilidade realizada de 21 pregões; janela até 252 valores. Rank/percentil exigem pelo menos 20 valores híbridos; rank exige amplitude positiva. É proxy histórica, não IV Rank. As previsões históricas do híbrido GARCH usam parâmetros estimados na amostra completa: indicador descritivo, não backtest fora da amostra.
-- Fixo: método original de bandas horizontais, P0 exp(±k sigma), com variância prevista para o período inteiro; usa retorno log de fechamento bruto para manter unidade com preço plotado.
-- Dinâmico: P0 exp(mu*t ± k*sqrt(sum variâncias até t)); mu em unidades log diárias, variância em unidades compatíveis. O drift é média de até 252 retornos observados antes da âncora. Para LFTS11/LLFT11, quando há cobertura suficiente do SGS, usa Selic histórica mais desvio médio e modela resíduos; se indisponível, usa média histórica observada e informa fallback. A volatilidade é uma previsão, não intervalo de confiança calibrado.
-- Automático: dinâmico para renda fixa brasileira e americana; fixo para ações, ouro e dólar. A renda fixa estrangeira é medida em BRL, incluindo câmbio no retorno observado; não há decomposição separada do risco cambial. Usuário pode alternar qualquer ativo para ambos os modos.
-- Períodos são ajustados apenas com informações anteriores à data-base. Para ETF jovem, âncora posterior ao início do período é permitida e identificada como parcial; nunca desenha bandas antes dela. Falha de um horizonte não invalida outros. Calendário BVMF, com fallback dias úteis quando necessário.
-- Z = ln(preço/centro)/sigma. Valores negativos indicam preço abaixo da trajetória, não preço intrinsecamente barato. Para bandas dinâmicas, alerta de proximidade usa |Z|>=1,25; para fixas, mantém limiar original de 1%.
-- Não espere uma queda obrigatória para aplicar em ETF de Selic. O rendimento acumulado desloca a trajetória central. Compare custos, liquidez, taxa de juros, horizonte e valor da cota. Bandas não garantem reversão nem ganho.
+Hybrid Rank/percentil: mantém metodologia 70% previsão 21 pregões + 30% realizada; janela até 252 observações e mínimo 20 para rank. Parâmetros ARCH da amostra atual na série histórica: descrição retrospectiva, não sinal histórico causal ou IV Rank. Backtest não usa Hybrid Rank.
 
-## Backtest opcional
+## Pontuações e evidências
 
-`python backtest.py --ticker LFTS11 --inicio 2024-01-01 --modo Dinâmico --aporte 100`
+Opportunity: cada Z mapeado por `clip(50 - 50*z/3,0,100)`, pesos 30/35/35. Nota completa só nos três horizontes; parcial e cobertura separados. Um desvio negativo não prova subavaliação/reversão. Em Decision só Rolling com retorno ajustado e três horizontes válidos.
 
-Usa apenas histórico real baixado na execução. Compara compras mensais com espera por Z<=-1,5, usando o fechamento seguinte ao sinal e aportes mensais iguais; caixa não investido permanece na conta simulada sem juros, cotas fracionárias teóricas. O comparador DCA usa o primeiro fechamento do mês. Não inclui proventos, tributos, custo de oportunidade do caixa ou eventos corporativos; aceita custo hipotético em pontos-base por compra. Resultado não demonstra executabilidade. Não há resultado de backtest real embutido.
+Quality: 20 índice/ativos, 10 PL, 10 liquidez, 10 taxa global declarada, 15 tracking, 10 diversificação, 10 governança, 10 tributação, 5 histórico. Escalas objetivas e rubricas explícitas em `etf_scoring.py` e `etf_fundamentals.py`. Para índice/diversificação/governança/tributação, requer avaliação documental informada, com fonte e justificativa. Não se presume qualidade de gestora. Ausência de dados não é 0 nem nota alta. Exige 100% de cobertura para nota final; critérios qualitativos são julgamento informado, não nota publicada pela fonte. Dados fornecidos pelo usuário passam por validação de formato e prazo, não verificação automática de autenticidade. Volume Yahoo × fechamento é proxy. PL B3 sem competência explícita não entra na nota; taxa de administração não é convertida em taxa global. Taxa global declarada pode não incluir todos os custos de fundos subjacentes.
 
-## Limitações da entrega
+Importação: cada campo com `ticker,campo,valor,fonte,data_referencia,justificativa`, UTF-8. Modelos vazios disponíveis no painel. Dados de mercado fundamentais vencem em 90 dias; estáticos/documentais em 365 dias. Fontes e data da consulta separadas da competência quando conhecida. NAV e benchmark oficiais TR na mesma moeda e base, pelo menos 60 retornos comuns consecutivos; TE = desvio padrão das diferenças diárias × sqrt(252); TD = diferença acumulada em pontos percentuais. Não substituir benchmark por ETF parecido. Holdings exigem composição final look-through, mesma data, 100% dos pesos e identificadores consistentes; overlap = soma dos mínimos dos pesos comuns. Não inferir composição pela correlação.
 
-Testes locais com fixtures artificiais isoladas verificam matemática e parsing, não rentabilidade. O ambiente de elaboração não dispõe de conexão direta às APIs nem de arch/streamlit/yfinance instalados. A execução real dos modelos ARCH, compatibilidade integral de dependências e renderização no Streamlit Cloud precisam de validação na publicação. NAV, bid/ask executável e tracking difference oficial não são fabricados: não implementados por falta de fonte confiável por ativo. O comparativo Selic observado é exibido quando há dados coincidentes, não tracking difference oficial. Não há decomposição por curva de juros, IPCA futuro ou risco cambial separado.
+Decision = 45% Quality + 25% Opportunity + 15% adequação + 15% contribuição (déficit de classe em relação à meta). Bloqueia nota se Quality <65, dados incompletos, perfil qualitativamente inadequado ou filtro de acumulação não satisfeito. Pesos e escalas são hipóteses não validadas fora da amostra. Prazos: curto até 1 ano, médio até 5, longo acima; classificação qualitativa, não suitability. Não é rating ou previsão de retorno. Carteira histórica com pesos constantes e rebalanceamento diário teórico, janela até 252 retornos comuns, mínimo 60, sem custos; drawdown, vol, correlação, CVaR, CDI/Sharpe/Sortino quando série BCB disponível. O risco cambial é refletido no preço BRL dos veículos B3, sem decomposição. Custos e exposições look-through só quando informados.
+
+## Fontes e limites
+
+- Yahoo Finance: mercado; não fonte oficial da B3 e pode estar incompleto.
+- B3: https://www.b3.com.br/pt_br/market-data-e-indices/servicos-de-dados/market-data/historico/mercado-a-vista/cotacoes-historicas/ e https://borainvestir.b3.com.br/cotacoes/etfs/ . Histórico bruto, não ajustado. Página pública opcional pode mudar HTML.
+- Banco Central: https://dadosabertos.bcb.gov.br/dataset/11-taxa-de-juros---selic ; SGS 12 CDI: https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados .
+- Gestoras: URLs individuais no registro e em `evidencias_oficiais.csv`. CVM/FNET/ANBIMA podem fornecer documentação; não há conector automático universal implementado. Alguns campos exigem importação manual. Não foram verificadas ofertas de corretoras ou todos os dados de fundamentos em tempo real.
+- UCITS direto: candidatos VUAA, CSPX, VWRA, VALU, CNDX, IWDA, EIMI, IB01, AGGU. Nenhum incluído sem confirmação individual do BTG. GPUS11, VWRA11, MUND11 já são veículos B3 com fundo UCITS subjacente.
+- Tributação: cenário tradicional de IR regressivo (22,5/20/17,5/15), ETF RF segundo regra do PMR e documentação. Referência oficial: https://www.gov.br/receitafederal/pt-br/centrais-de-conteudo/publicacoes/perguntas-e-respostas/dirpf/p-r-irpf-2026-v1-00-2026-04-23.pdf . Confirmar alíquotas vigentes/condição pessoal. LCI/LCA alíquota informada. IOF abaixo de 30 dias não disponibilizado na tela. Rolagens pressupõem mesma taxa e sessões divididas entre vencimentos iguais; é cenário, não oferta ou cronograma exato de contratação. Tesouro usa cenário de retorno total, não precificação por curva.
+- Backtest: índice de riqueza ajustado quando disponível, cotas equivalentes fracionárias, não execução real. Sem IR, juros do caixa, spread real ou controle completo de eventos na série bruta. Sem viés de ajuste de parâmetros pelo alvo no Rolling; dados Yahoo revisáveis, universo sobrevivente, sem base point-in-time completa. Backtest não comprova validade econômica dos sinais. Sem execução local com cotações reais devido à rede indisponível.
+
+## Instalação e testes
+
+```bash
+python -m venv .venv
+# ativar o ambiente conforme seu sistema
+python -m pip install -r requirements.txt
+python -m unittest -v test_radar test_radar_v3
+streamlit run app.py
+```
+
+Backtest CLI (dados consultados na execução):
+
+```bash
+python backtest.py --ticker LFTS11 --inicio 2024-01-01 --modo "Rolling GARCH" --aporte 100
+```
+
+Os testes unitários e de integração mock usam dados artificiais apenas como fixtures matemáticas e são separados do aplicativo. Veja `TESTES.txt`, `AUDITORIA.md`, `INVENTARIO_FUNCOES.md` e `ALTERACOES.patch` para a auditoria. O ambiente de elaboração não tem streamlit/yfinance/arch instalados nem acesso HTTP real a B3/BCB; sintaxe, matemática, testes com pandas/NumPy/SciPy/Plotly/calendário e integração simulada foram executados, não a implantação real.

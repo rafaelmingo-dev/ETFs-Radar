@@ -62,7 +62,7 @@ warnings.filterwarnings("ignore")
 # ============================================================
 
 st.set_page_config(
-    page_title="ETF Decision Radar Brasil 3.1",
+    page_title="ETF Decision Radar Brasil 3.3",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="collapsed",
@@ -1014,8 +1014,8 @@ def prioridade_geral(
 # ============================================================
 
 def inicializar_estado() -> None:
-    if st.session_state.get("versao_motor") != "3.1":
-        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas", "modo_interface", "versao_motor", "rolling_decisao"):
+    if st.session_state.get("versao_motor") != "3.3":
+        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas", "modo_interface", "versao_motor", "rolling_decisao", "proposta_32", "proposta_33", "pagina_v3"):
             st.session_state.pop(chave, None)
     valores_padrao = {
         "radar": None,
@@ -1029,7 +1029,7 @@ def inicializar_estado() -> None:
         "modo_bandas": "Automático",
         "diagnosticos": {},
         "bandas_brutas": {},
-        "versao_motor": "3.1",
+        "versao_motor": "3.3",
     }
 
     for chave, valor in valores_padrao.items():
@@ -1233,6 +1233,9 @@ def preparar_tabela_exibicao(radar: pd.DataFrame) -> pd.DataFrame:
     dados['Vol. híbrida 21d (%)']=radar['Vol 21d'].round(3)
     for t in PERIODOS_CALCULO:
         dados[t+' · Z']=radar[t.title()+' Z'].round(2)
+    for t in PERIODOS_CALCULO:
+        dados['Rolling '+t.title()+' Z']=radar['Rolling '+t.title()+' Z'].round(2)
+    dados['Sinal para decisão']=radar.apply(lambda r: 'Completo' if pd.notna(r['Opportunity Score']) else ('Parcial' if r['Cobertura Opportunity']>0 else 'Insuficiente'),axis=1)
     dados['Diagnóstico']=radar.apply(lambda r: ' | '.join(str(r[c]) for c in ['Hybrid Erro','Mensal Erro','Semestral Erro','Anual Erro'] if pd.notna(r[c])) or 'OK',axis=1)
     return dados
 
@@ -1331,7 +1334,8 @@ def renderizar_tabela() -> None:
     radar=st.session_state.radar
     dados = preparar_tabela_exibicao(radar)
     detalhe=st.toggle('Mostrar tabela técnica completa',value=False,key='radar_detalhe')
-    styler = estilizar_tabela(dados) if detalhe else dados[['Ativo','Preço atual','Opportunity Score','MENSAL · Z','SEMESTRAL · Z','ANUAL · Z','Confiança sinal','Cobertura histórico','Modelo']]
+    if not detalhe:st.caption('A decisão usa Z móvel, não o Z do calendário. Opportunity parcial é piso de evidência; não é nota completa. Confiança não é probabilidade de lucro.')
+    styler = estilizar_tabela(dados) if detalhe else dados[['Ativo','Preço atual','Sinal para decisão','Opportunity Score','Opportunity parcial','Cobertura Opportunity','Rolling Mensal Z','Rolling Semestral Z','Rolling Anual Z','Confiança sinal']]
 
     evento = st.dataframe(
         styler,
@@ -1342,7 +1346,7 @@ def renderizar_tabela() -> None:
         on_select="rerun",
         selection_mode="single-row",
         row_height=34,
-        column_config={"Ativo":st.column_config.TextColumn(pinned=True),"Cobertura histórico":st.column_config.NumberColumn(format="percent"),"Confiança sinal":st.column_config.NumberColumn(format="percent"),"Cobertura Opportunity":st.column_config.NumberColumn(format="percent"),"Opportunity Score":st.column_config.NumberColumn(format="%.1f")},
+        column_config={"Ativo":st.column_config.TextColumn(pinned=True),"Cobertura histórico":st.column_config.NumberColumn(format="percent"),"Confiança sinal":st.column_config.NumberColumn(format="percent"),"Cobertura Opportunity":st.column_config.NumberColumn(format="percent"),"Opportunity Score":st.column_config.NumberColumn(format="%.1f"),"Opportunity parcial":st.column_config.NumberColumn(format="%.1f")},
     )
 
     selecionadas = extrair_linhas_selecionadas(evento)
@@ -1452,7 +1456,7 @@ def calcular_segmentos_historicos_cacheado(
             for k,v in levels.items():
                 if not v['x']: continue
                 idx=sessoes(data_inicio,data_fim); series=pd.Series(v['y'],index=v['x']).reindex(idx)
-                v['x']=list(idx); v['y']=series.tolist(); v['texto']=[t]*len(idx)
+                txt=pd.Series(v['texto'],index=v['x']).reindex(idx);v['x']=list(idx); v['y']=series.tolist(); v['texto']=txt.fillna(t).tolist()
         return out,erros
 
 
@@ -1594,6 +1598,7 @@ def montar_grafico_dois_anos(
                 showlegend=True,
                 hoverinfo="skip",
                 legendrank=10 + PERIODOS_CALCULO.index(tipo),
+                visible=True if st.session_state.modo_bandas!="Rolling GARCH" or tipo==st.session_state.get("bandas_visiveis_32","MENSAL") or st.session_state.get("bandas_visiveis_32")=="TODOS" else "legendonly",
             )
         )
 
@@ -1617,6 +1622,7 @@ def montar_grafico_dois_anos(
                     name=f"{estilo['nome']} {nome_nivel}",
                     legendgroup=tipo,
                     showlegend=False,
+                    visible=True if st.session_state.modo_bandas!="Rolling GARCH" or tipo==st.session_state.get("bandas_visiveis_32","MENSAL") or st.session_state.get("bandas_visiveis_32")=="TODOS" else "legendonly",
                     connectgaps=False,
                     hovertemplate=(
                         "%{text}<br>"
@@ -1872,6 +1878,7 @@ def renderizar_grafico(codigo: str) -> None:
     if st.session_state.modo_bandas=='Rolling GARCH':
         st.selectbox('Meses do gráfico móvel (ajuste diário, custo computacional)',[3,6,12,24],index=1,key='meses_rolling')
         st.caption('Rolling avaliado no último fechamento completo; preço intradiário é apenas referência.')
+        st.selectbox('Bandas visíveis inicialmente',['MENSAL','SEMESTRAL','ANUAL','TODOS'],key='bandas_visiveis_32')
     st.radio("Visualização do preço",["Candles","Linha (fechamento)"],key="tipo_grafico",horizontal=True)
 
     with st.spinner(
@@ -1936,7 +1943,7 @@ def selecionar_modo():
     escolha=st.radio('Metodologia das bandas',opcoes,index=opcoes.index(st.session_state.modo_bandas),horizontal=True,key='modo_interface')
     if escolha!=st.session_state.modo_bandas:
         st.session_state.modo_bandas=escolha; recalcular_visao()
-    st.caption('Automático: renda fixa dinâmica; demais ativos fixos. Fixo: volatilidade do período inteiro. Dinâmico: retorno esperado e variância acumulada até a data. Rolling: origens de 21/126/252 pregões, fechamento completo. Desvio não é garantia de reversão.')
+    st.caption('Automático: renda fixa dinâmica; demais ativos fixos. Fixo: volatilidade do período inteiro. Dinâmico: retorno esperado e variância acumulada até a data. Rolling: origens de 21/126/252 pregões, fechamento completo; média zero em ativos voláteis, referência Selic/histórica em RF Brasil. Desvio não é garantia de reversão.')
 
 
 def renderizar_diagnostico(codigo):
@@ -2006,27 +2013,31 @@ def render_backtest_ui():
 def main() -> None:
     inicializar_estado()
 
-    if st.session_state.radar is None:
-        renderizar_cabecalho()
-        st.info(
-            "Primeiro carregamento: o painel baixará os históricos e executará "
-            "os cálculos GARCH dos 18 ativos. Esse primeiro processamento pode "
-            "levar alguns minutos."
-        )
-        with st.spinner(
-            "Carregando históricos, preços e modelos GARCH pela primeira vez..."
-        ):
-            atualizar_dados()
-        st.rerun()
-
     ativo = st.session_state.ativo_selecionado
 
     if ativo:
         renderizar_grafico(ativo)
     else:
-        pagina=st.radio('ETF Decision Radar Brasil 3.1',['Central de Decisão','Radar GARCH','Fundamentos','Decision Radar','Portfólio','Renda fixa','Backtest'],horizontal=True,key='pagina_v3')
+        avancado=st.toggle('Modo avançado — indicadores e simulações',key='modo_avancado_32')
+        pagina=st.radio('ETF Decision Radar Brasil 3.3',['Montar carteira','Central de Decisão','Radar GARCH','Fundamentos','Decision Radar','Portfólio','Renda fixa','Backtest'],horizontal=True,key='pagina_v3') if avancado else 'Montar carteira'
         hoje=agora_local().normalize()
-        if pagina=='Central de Decisão':render_central(hoje,limpar_caches_e_atualizar)
+        if pagina!='Montar carteira' and st.session_state.radar is None:
+            renderizar_cabecalho()
+            st.info(
+                "Primeiro carregamento: o painel baixará os históricos e executará "
+                "os cálculos GARCH dos 18 ativos. Esse primeiro processamento pode "
+                "levar alguns minutos."
+            )
+            with st.spinner(
+                "Carregando históricos, preços e modelos GARCH pela primeira vez..."
+            ):
+                atualizar_dados()
+            st.rerun()
+
+        if pagina=='Montar carteira':
+            from allocation_ui import render_alocacao
+            render_alocacao(hoje,limpar_caches_e_atualizar,atualizar_dados)
+        elif pagina=='Central de Decisão':render_central(hoje,limpar_caches_e_atualizar)
         elif pagina=='Radar GARCH':renderizar_tabela()
         elif pagina=='Fundamentos':render_fundamentos(hoje)
         elif pagina=='Decision Radar':

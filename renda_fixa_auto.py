@@ -19,10 +19,20 @@ def macro_atual(hoje):
             if (hoje-r.data).days>7:raise ValueError('Taxa diária defasada')
             out[nome]=dict(aa=float((1+r.valor/100)**252-1),data=str(r.data.date()),fonte=f'https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod}/dados/ultimos/10')
         except Exception as e:erros.append(f'{nome}: {e}')
+    # IPCA mensal oficial (SGS 433); últimos 12 meses fechados, sem previsão implícita.
+    try:
+        url='https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados/ultimos/18'
+        d=pd.DataFrame(http(url,params={'formato':'json'}).json());d['data']=pd.to_datetime(d.data,dayfirst=True);d['valor']=pd.to_numeric(d.valor,errors='coerce')
+        d=d.loc[d.data.dt.to_period('M')<hoje.to_period('M')].sort_values('data').tail(12)
+        meses=pd.PeriodIndex(d.data,freq='M')
+        if len(d)!=12 or not meses.equals(pd.period_range(meses[0],periods=12,freq='M')) or not np.isfinite(d.valor).all() or (d.valor<=-100).any() or hoje.to_period('M').ordinal-meses[-1].ordinal>2:raise ValueError('IPCA acumulado de 12 meses indisponível/defasado')
+        out['IPCA']=dict(aa=float(np.prod(1+d.valor/100)-1),data=str(meses[-1]),fonte=url,metodo='IPCA observado nos últimos 12 meses; repetição hipotética, não previsão')
+    except Exception as e:erros.append(f'IPCA: {e}')
     return out,erros
 
 def taxa_indexada(indexador,taxa,macro):
     if indexador=='PRE_FIXADO':return taxa
+    if indexador=='IPCA':return (1+macro['IPCA']['aa'])*(1+taxa)-1 if 'IPCA' in macro else None
     nome='Selic' if indexador=='SELIC' else 'CDI' if indexador in ('CDI','DI') else None
     if nome not in macro:return None
     a=macro[nome]['aa'];return (1+((1+a)**(1/252)-1)*taxa)**252-1
@@ -34,7 +44,7 @@ def comparar_bancos(bancos,macro,capital,dias,pregoes,liquidez,hoje=None):
     hoje=pd.Timestamp.now(tz='America/Sao_Paulo').tz_localize(None).normalize() if hoje is None else pd.Timestamp(hoje)
     rows=[]
     for _,r in bancos.iterrows():
-        if r['Aplicação mínima']>capital or r['Indexador'] not in ('CDI','DI','SELIC','PRE_FIXADO'):continue
+        if r['Aplicação mínima']>capital or r['Indexador'] not in ('CDI','DI','SELIC','PRE_FIXADO','IPCA'):continue
         resgate=r['Resgate']; faixa=r['Vencimento faixa']; car=r['Carência faixa']; ranges={'1_360':(1,360),'361_1080':(361,1080),'1081+':(1081,math.inf)}
         if faixa not in ranges:continue
         lo,hi=ranges[faixa]
@@ -52,7 +62,7 @@ def comparar_bancos(bancos,macro,capital,dias,pregoes,liquidez,hoje=None):
             val=saldo(capital,a,dias,pregoes,ir);amin=taxa_indexada(r.Indexador,r['Taxa mínima'],macro);amax=taxa_indexada(r.Indexador,r['Taxa máxima'],macro)
             baixo=saldo(capital,amin,dias,pregoes,ir);alto=saldo(capital,amax,dias,pregoes,ir)
         except Exception:continue
-        rows.append({'Produto':r.Produto,'Ativo / instituição':r.Emissor,'Distribuidor':r.Distribuidor,'Indexador':r.Indexador,'Taxa referência %':float(tx)*100,'Saldo cenário R$':val,'Faixa inferior R$':baixo,'Faixa superior R$':alto,'IR %':ir*100,'Liquidez':resgate,'Vencimento':faixa,'Carência':car,'Fonte':r.Fonte,'Data':r.Consulta,'Tipo de comparação':'Referência estatística; confirmar oferta, vencimento, carência e FGC','Elegibilidade':'Condicional — não é oferta'})
+        rows.append({'Produto':r.Produto,'Ativo / instituição':r.Emissor,'Distribuidor':r.Distribuidor,'CNPJ emissor':r.get('CNPJ emissor'),'Aplicação mínima R$':r['Aplicação mínima'],'Indexador':r.Indexador,'Taxa referência %':float(tx)*100,'Saldo cenário R$':val,'Faixa inferior R$':baixo,'Faixa superior R$':alto,'IR %':ir*100,'Liquidez':resgate,'Vencimento':faixa,'Carência':car,'Fonte':r.Fonte,'Data':r.Consulta,'Tipo de comparação':'Referência estatística; confirmar oferta, vencimento, carência e FGC'+('; IPCA 12m observado mantido no cenário; não previsão' if r.Indexador=='IPCA' else ''), 'Fonte indexador':macro.get('IPCA',{}).get('fonte') if r.Indexador=='IPCA' else None, 'Data indexador':macro.get('IPCA',{}).get('data') if r.Indexador=='IPCA' else None,'Elegibilidade':'Condicional — não é oferta'})
     return pd.DataFrame(rows)
 
 def comparar_etfs(historicos,fundamentos,macro,capital,dias,pregoes,hoje,cdi_hist=None):
@@ -84,7 +94,7 @@ def comparar_etfs(historicos,fundamentos,macro,capital,dias,pregoes,hoje,cdi_his
         except Exception as e:erros.append(f'{t}: {e}')
     return pd.DataFrame(rows),erros
 
-def comparar_tesouro(titulos,macro,capital,dias,pregoes,hoje):
+def comparar_tesouro(titulos,macro,capital,dias,pregoes,hoje,conservador=False):
     rows=[];fim=pd.Timestamp(hoje)+pd.Timedelta(days=dias)
     for _,r in titulos.iterrows():
         nome=norm(r['tipo titulo']); venc=r['data vencimento'];tx=float(r['taxa compra manha'])/100
@@ -93,13 +103,17 @@ def comparar_tesouro(titulos,macro,capital,dias,pregoes,hoje):
         if 'selic' in nome and 'Selic' in macro:
             a=(1+macro['Selic']['aa'])*(1+tx)-1;taxa=.002; modo='Selic mantida e spread de compra constante; preço de venda pode variar'
             # aproxima taxa sobre excesso da posição, assumindo nenhum estoque anterior.
-            bruto=capital*(1+a)**(pregoes/252);medio=(capital+bruto)/2;taxa*=max(0,medio-10000)/medio
-        elif 'prefixado' in nome and 'juros' not in nome and venc==fim:
-            a=tx;taxa=.002;modo='Taxa de compra até vencimento; sem cupom'
-        else:continue # IPCA/cupom/saída antecipada exigem trajetória de inflação/curva
+            bruto=capital*(1+a)**(pregoes/252);medio=(capital+bruto)/2
+            if not conservador:taxa*=max(0,medio-10000)/medio
+            else:modo+='; custo integral conservador (não presume isenção compartilhada)' 
+        elif 'prefixado' in nome and 'juros' not in nome and (venc==fim or conservador):
+            a=tx;taxa=.002;modo='Taxa de compra até vencimento; sem cupom' if venc==fim else 'Cenário de taxa constante até saída antecipada; marcação a mercado pode gerar perdas'
+        elif conservador and 'ipca' in nome and 'juros' not in nome and 'IPCA' in macro:
+            a=(1+macro['IPCA']['aa'])*(1+tx)-1;taxa=.002;modo='IPCA 12m observado repetido e taxa real constante; sem cupom; saída antecipada sujeita à marcação a mercado'
+        else:continue # cupom/rolagem não modelados
         try:val=saldo(capital,a,dias,pregoes,taxa_fundo=taxa)
         except Exception:continue
-        rows.append({'Produto':'Tesouro','Ativo / instituição':r['tipo titulo']+' '+str(venc.date()),'Saldo cenário R$':val,'Taxa compra publicada %':tx*100,'IR %':ir_regressivo(dias)*100,'Liquidez':'Recompra sujeito a regras e preço de mercado','Data':str(r['data base'].date()),'Fonte':r.Fonte,'Tipo de comparação':modo,'Elegibilidade':'Referência pública; taxa agente não incluída'})
+        rows.append({'Produto':'Tesouro','Ativo / instituição':r['tipo titulo']+' '+str(venc.date()),'Saldo cenário R$':val,'Taxa compra publicada %':tx*100,'Aplicação mínima R$':max(30,float(r['pu compra manha'])/100),'Vencimento':str(venc.date()),'Indexador':'IPCA' if 'ipca' in nome else 'SELIC' if 'selic' in nome else 'PRE_FIXADO','Fonte indexador':macro.get('IPCA',{}).get('fonte') if 'ipca' in nome else None,'Data indexador':macro.get('IPCA',{}).get('data') if 'ipca' in nome else None,'IR %':ir_regressivo(dias)*100,'Liquidez':'Recompra sujeito a regras e preço de mercado','Data':str(r['data base'].date()),'Fonte':r.Fonte,'Tipo de comparação':modo,'Elegibilidade':'Referência pública; taxa agente não incluída'})
     return pd.DataFrame(rows)
 
 

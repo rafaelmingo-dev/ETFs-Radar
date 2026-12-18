@@ -116,7 +116,7 @@ class TestIntegracaoMock(unittest.TestCase):
                 a=importlib.import_module('app');a.agora_local=lambda:HOJE+pd.Timedelta(hours=10);a.selic_cache=lambda *x:(pd.Series(dtype=float),'fixture sem Selic')
                 d=hist(340);a.baixar_historico_diario=lambda t: pd.DataFrame() if t=='DOLL39' else d.tail(70) if t=='GPUS11' else d
                 a.baixar_preco_mais_recente=lambda t,h:(float(h.Close.iloc[-1]),'fixture',h.index[-1]) if not h.empty else (np.nan,'fixture',pd.NaT)
-                a.inicializar_estado();self.assertEqual(st.session_state.versao_motor,'3.1');self.assertIsNone(st.session_state.radar)
+                a.inicializar_estado();self.assertEqual(st.session_state.versao_motor,'3.3');self.assertIsNone(st.session_state.radar)
                 a.atualizar_dados();self.assertEqual(len(st.session_state.radar),18);self.assertEqual(st.session_state.radar.Ativo.nunique(),18)
                 st.session_state.modo_bandas='Rolling GARCH';a.recalcular_visao();r=st.session_state.radar.set_index('Ativo');self.assertTrue(np.isfinite(r.loc['IVVB11','Opportunity observado']));self.assertTrue(np.isnan(r.loc['IVVB11','Opportunity Score']));self.assertTrue(np.isnan(r.loc['GPUS11','Opportunity Score']));self.assertTrue(np.isfinite(r.loc['GPUS11','Mensal Z']));self.assertTrue(np.isnan(r.loc['DOLL39','Preço atual']))
                 a.renderizar_resumo_bandas('IVVB11');st.session_state.meses_rolling=3;st.session_state.tipo_grafico='Linha (fechamento)';fig,e=a.montar_grafico_dois_anos('IVVB11');self.assertGreater(len(fig.data),5)

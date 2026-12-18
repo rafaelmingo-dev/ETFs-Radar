@@ -15,7 +15,7 @@ def _legacy():
     return calcular_bandas_periodo,bandas_na_data,inicio_periodo,agora_local
 
 def sinais(codigo,hist,inicio,modo,funcoes=None,selic=None,hoje=None):
-    hist=hist.sort_index(); inicio=pd.Timestamp(inicio)
+    hist=hist.sort_index().copy();hist.attrs['ticker']=codigo; inicio=pd.Timestamp(inicio)
     if hoje is not None:hist=hist.loc[hist.index<pd.Timestamp(hoje)]
     ajustes={}; cache={}; rc={}; rows=[]
     mes_ant=None;b=None;erro=''

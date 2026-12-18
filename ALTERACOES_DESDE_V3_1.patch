@@ -1,0 +1,1205 @@
+--- /dev/null
++++ b/allocation_ui.py
+@@ -0,0 +1,177 @@
++"""Interface executiva: um formulário, uma proposta; detalhes sob demanda."""
++from __future__ import annotations
++import pandas as pd
++import streamlit as st
++from alocacao_final import montar_carteira, metas_cliente, distribuir_centavos, brl, RF_BR, renda_compativel
++from decision_ui import (fundamentos,montar_decision,alocacao_estrategica,macro_cache,bancos_cache,tesouro_cache,cdi_cache,auto_fund_cache,perfil_global,mostrar_decisao)
++from renda_fixa_auto import comparar_bancos,comparar_etfs,comparar_tesouro,referencia_cdi
++from data_sources import sessoes
++from portfolio import risco_carteira
++from etf_scoring import fin
++from alocacao_multipla import PADROES
++
++
++def gerar_proposta(p,hoje):
++    """Um único pipeline com snapshot compartilhado; cálculo por valor de cada classe.
++    O bloco Selic usa janela de revisão de até 1 ano, não promete renovação por 10 anos.
++    Demais RF comparam o prazo do objetivo; fontes indisponíveis não viram zero.
++    """
++    metas=metas_cliente(p,alocacao_estrategica);d,ev,erros=fundamentos(hoje)
++    # Novo capital: não herdar posições de outro cliente ou simulação.
++    out=montar_decision(d,p['anos'],p['perda'],False,{},metas)
++    # Filtro de acumulação e distinção sem renda natural aplicados pelo motor final.
++    key=str(pd.Timestamp(hoje).date());macro={};bancos=tes=pd.DataFrame();bd={};cdi=None;comparacoes={}
++    if any(g in RF_BR for g in metas) and p['capital']>p['reserva']:
++        macro,me=macro_cache(key);erros+=me
++        bancos,bd=bancos_cache(key);erros+=bd.get('erros',[])
++        tes,te=tesouro_cache(key)
++        if te:erros.append('Tesouro: '+str(te))
++        try:cdi=cdi_cache(str((pd.Timestamp(hoje)-pd.Timedelta(days=550)).date()),key)
++        except Exception as e:erros.append('CDI histórico: '+str(e))
++        for g,v in distribuir_centavos(p['capital']-p['reserva'],metas).items():
++            if g not in RF_BR or not v:continue
++            dias=int(round(p['anos']*365.25));dias=min(dias,365) if g=='Selic' else dias
++            try:n=len(sessoes(pd.Timestamp(hoje)+pd.Timedelta(days=1),pd.Timestamp(hoje)+pd.Timedelta(days=dias)))
++            except Exception as e:
++                erros.append(f'{g}: horizonte fora do calendário suportado; comparação indisponível: {e}');continue
++            if n<=0:erros.append(f'{g}: calendário sem sessões');continue
++            liq='Diária' if p['liquidez']=='Diária para todo o capital' else 'Todas'
++            partes=[]
++            for nome,fn in [('Bancos',lambda:comparar_bancos(bancos,macro,v,dias,n,liq,hoje)),('Tesouro',lambda:comparar_tesouro(tes,macro,v,dias,n,hoje,conservador='valor_alvo' in p)),('ETFs',lambda:comparar_etfs(st.session_state.historicos,d,macro,v,dias,n,hoje,cdi))]:
++                try:
++                    x=fn()
++                    if nome=='ETFs':x,ee=x;erros.extend(ee)
++                    if not x.empty:partes.append(x)
++                except Exception as e:erros.append(f'{g} {nome}: {e}')
++            comparacoes[g]=(pd.concat(partes,ignore_index=True) if partes else pd.DataFrame(),dias)
++    rows,det=montar_carteira(p,metas,out,d,st.session_state.precos,hoje,comparacoes,historicos=st.session_state.historicos)
++    risco=None;risco_msg='Risco agregado não validado para carteira mista; risco de crédito, liquidez e correlação não podem ser inferidos.'
++    etfs=rows.loc[rows['Cotas'].notna()] if not rows.empty else rows
++    if not etfs.empty:
++        try:
++            # Apenas parcela ETF, peso real sobre o capital total; resto não é simulado como produto sem risco.
++            pesos={r['Produto / ativo']:100*r['Valor cotas R$']/p['capital'] for _,r in etfs.iterrows() if r['Cotas']>0}
++            if pesos:
++                risco=risco_carteira(st.session_state.historicos,pesos,hoje)
++                risco_msg='Contribuição histórica da parcela ETF, saldo restante excluído (retorno zero na simulação); não é risco da carteira integral.'
++                if abs(risco['drawdown'])>p['perda']:
++                    risco_msg+=' ATENÇÃO: mesmo a parcela ETF supera a tolerância declarada; rever alocação antes de implementar.'
++                    mask=rows['Cotas'].notna();rows.loc[mask,'Situação']='Rever risco';rows.loc[mask,'Por quê / próximo passo']=rows.loc[mask,'Por quê / próximo passo']+'; risco agregado exige revisão.'
++        except Exception as e:risco_msg+=' '+str(e)
++    return {'p':dict(p),'rows':rows,'det':det,'out':out,'fund':d,'erros':list(dict.fromkeys(map(str,erros))),'macro':macro,'bd':bd,'risco':risco,'risco_msg':risco_msg,'data':key,'update':str(st.session_state.get('ultimo_update')),'comparacoes':comparacoes}
++
++
++def render_alocacao(hoje,atualizar,inicial=None):
++    st.header('Montar carteira')
++    st.caption('Informe o perfil. O painel consulta e compara automaticamente; propostas condicionais não são ordens nem ofertas confirmadas.')
++    p0=perfil_global()
++    with st.form('alocacao_33_form'):
++        c1,c2=st.columns(2)
++        with c1:
++            cap=st.number_input('Capital disponível (R$)',min_value=100.,max_value=1e12,value=float(p0['capital']),step=1000.)
++            anos=st.number_input('Prazo (anos)',min_value=.5,max_value=20.,value=float(p0['anos']),step=.5)
++        with c2:
++            perf=['Conservador','Moderado','Arrojado'];perfil=st.selectbox('Perfil',perf,index=perf.index(p0['perfil']))
++            obj=['Crescimento patrimonial','Preservação patrimonial','Proteção cambial','Renda periódica'];objetivo=st.selectbox('Objetivo',obj,index=obj.index(p0['objetivo']))
++        liq=st.radio('Precisa de liquidez diária para todo o capital?',['Flexível','Diária para todo o capital'],horizontal=True,index=1 if p0.get('liquidez')=='Diária para todo o capital' else 0)
++        with st.expander('Preferências opcionais'):
++            reserva=st.number_input('Reserva incluída no capital, a manter separada (R$)',min_value=0.,value=float(p0['reserva']),step=500.)
++            perda=st.selectbox('Tolerância a perda temporária',['Padrão do perfil','5%','10%','15%','20%','25%','30%','40%','50%'],index=0)
++            acum=st.checkbox('Priorizar reinvestimento automático comprovado',value=bool(p0['acum']))
++            alvo=st.number_input('Valor-alvo por investimento (R$)',min_value=100.,max_value=1e12,value=float(p0.get('valor_alvo',PADROES['valor_alvo'])),step=1000.)
++            max_ativo=st.number_input('Limite por ETF ou título público (% do capital)',min_value=1.,max_value=100.,value=float(p0.get('limite_ativo_pct',PADROES['limite_ativo_pct'])),step=5.)
++            max_emissor=st.number_input('Limite por emissor bancário identificado (%)',min_value=1.,max_value=100.,value=float(p0.get('limite_emissor_pct',PADROES['limite_emissor_pct'])),step=5.)
++            corr=st.number_input('Limite de correlação para ações/ouro',min_value=.8,max_value=1.,value=float(p0.get('correlacao_max',PADROES['correlacao_max'])),step=.01,format='%.2f')
++            st.caption('R$ 10 mil é uma meta flexível. Limites são regras prudenciais ajustáveis, não garantias de risco/FGC. Índices idênticos não são duplicados.')
++        enviar=st.form_submit_button('GERAR CARTEIRA',type='primary',use_container_width=True)
++    if enviar:
++        limites={'Conservador':5,'Moderado':15,'Arrojado':30}
++        p=dict(capital=cap,anos=anos,perfil=perfil,objetivo=objetivo,liquidez=liq,reserva=reserva,perda=limites[perfil] if perda=='Padrão do perfil' else int(perda[:-1]),acum=acum,valor_alvo=alvo,limite_ativo_pct=max_ativo,limite_emissor_pct=max_emissor,correlacao_max=corr)
++        st.session_state.pop('proposta_33',None)
++        try:
++            with st.spinner('Comparando investimentos e calculando a alocação…'):
++                ultimo=st.session_state.get('ultimo_update')
++                if st.session_state.get('radar') is None:
++                    (inicial or atualizar)()
++                elif ultimo is None or pd.Timestamp(ultimo).date()!=pd.Timestamp(hoje).date():
++                    atualizar()
++                st.session_state['proposta_33']=gerar_proposta(p,hoje)
++            st.session_state['perfil_global']=p
++        except Exception as e:st.error('Não foi possível concluir a proposta: '+str(e))
++    r=st.session_state.get('proposta_33')
++    if not r:
++        st.info('Clique em Gerar carteira para receber percentuais, valores e instrumentos a verificar. As ferramentas técnicas ficam no modo avançado.')
++        return
++    if r['data']!=str(pd.Timestamp(hoje).date()) or r['update']!=str(st.session_state.get('ultimo_update')):
++        st.warning('A proposta é de um snapshot anterior. Gere novamente antes de utilizar.');return
++    p=r['p'];d=r['rows'];st.subheader('Carteira proposta')
++    st.caption(f"{p['perfil']} · {p['anos']:g} anos · {p['objetivo']} · {r['data']} · tolerância declarada {p['perda']}%")
++    if d.empty:st.warning('Não há capital para alocar.');return
++    candidatos=d.Situação.eq('Candidato com dados completos');pend=d.Situação.isin(['Pendente','Verificar ETF','Confirmar oferta','Confirmar negociação','Rever risco'])
++    c1,c2,c3=st.columns(3);c1.metric('Capital total',brl(p['capital']));c2.metric('ETFs com critérios completos (valor-alvo)',brl(d.loc[candidatos,'Valor alvo R$'].sum()));c3.metric('A confirmar / não alocado',brl(d.loc[pend,'Valor alvo R$'].sum()))
++    st.caption(f"Valor-alvo por instrumento: {brl(p.get('valor_alvo',10000))} · valores maiores somente por redistribuição ou mínimo de aplicação, respeitando limites.")
++    resumo=d[['Classe','Produto / ativo','Peso %','Valor alvo R$','Situação']].copy()
++    resumo['Peso %']=d['Peso %'].map(lambda v:f'{v:.2f}%');resumo['Valor alvo R$']=d['Valor alvo R$'].map(brl)
++    # Nome/ticker e condições essenciais na primeira tela; detalhes continuam no expander.
++    for i,x in d.iterrows():
++        tx=x.get('Taxa referência %');idx=x.get('Indexador');nome=str(x['Produto / ativo'])
++        if fin(tx):
++            rotulo=f'IPCA + {tx:.2f}% a.a.' if idx=='IPCA' else f'{tx:.2f}% do {idx}' if idx in ('CDI','DI','SELIC') and not nome.startswith('Tesouro') else f'Selic + {tx:.2f}% a.a.' if idx=='SELIC' else f'{tx:.2f}% a.a.'
++            resumo.loc[i,'Produto / ativo']=nome+' · '+rotulo
++    st.dataframe(resumo,hide_index=True,width='stretch',column_config={'Produto / ativo':st.column_config.TextColumn(pinned=True,width='medium')})
++    for item in r['det']:
++        if 'vagas desejadas' in item:
++            st.caption(f"{item['classe']}: {item['vagas preenchidas']} instrumentos para {brl(item['valor'])} (meta {item['vagas desejadas']}); sem destino {brl(item['saldo pendente'])}.")
++    if r['risco'] and abs(r['risco']['drawdown'])>p['perda']:st.error('A parcela ETF supera a tolerância histórica declarada. Não implementar esta composição sem revisão.')
++    if pend.any():st.warning('A alocação é uma proposta de planejamento, não uma carteira executável integral. Valores pendentes ficam disponíveis até confirmação; não os some como compras concluídas.')
++    with st.expander('Justificativas por investimento'):
++        for _,x in d.iterrows():
++            st.caption(f"{x['Produto / ativo']}: {x['Por quê / próximo passo']}")
++    if r['risco'] is None:st.caption('Risco agregado ainda não verificado; confira a análise antes de implementar.')
++    st.caption('Correlação e índice são filtros de redundância, não uma análise completa de holdings. Risco de crédito, conglomerado, saldo existente e FGC (inclusive teto global) exigem confirmação.')
++    st.caption('Os pesos são metas sobre o capital total, não compras realizadas. O perfil informado não substitui análise de suitability. Não há retorno futuro garantido.')
++    # Uma frase por classe com saldo comparável, quando existente; sem vencedor entre classes distintas.
++    rf=d.loc[d['Saldo cenário R$'].notna()]
++    if len(rf):
++        with st.expander('Renda fixa: comparação no valor de cada parcela'):
++            for _,x in rf.iterrows():
++                taxa=x.get('Taxa referência %');idx=x.get('Indexador'); rotulo=(' % do '+str(idx)) if idx in ('CDI','DI','SELIC') and not str(x['Produto / ativo']).startswith('Tesouro') else '% a.a. real + IPCA' if idx=='IPCA' else '% a.a.'
++                extra=f' · referência {float(taxa):.2f}{rotulo}' if fin(taxa) else ''
++                st.write(f"**{x['Produto / ativo']}** — cenário líquido {brl(x['Saldo cenário R$'])} em {int(x['Prazo cenário dias'])} dias, sobre {brl(x['Valor alvo R$'])}{extra}. Não é promessa de rentabilidade nem oferta contratável.")
++            for item in r['det']:
++                x=item['comparacao']
++                if x.empty:continue
++                # Um líder por tipo, no mesmo sleeve; não são ofertas.
++                best=x.groupby('Produto',sort=False).head(1)
++                # O melhor ETF por cenário pode não ser o escolhido pelos fundamentos/GARCH.
++                st.caption('Os líderes por saldo não substituem a seleção quantitativa e fundamentalista.')
++                st.caption(f"Alternativas comparáveis — {item['classe']} ({item['dias']} dias)")
++                st.dataframe(best[['Produto','Ativo / instituição','Saldo cenário R$','Elegibilidade']].assign(**{'Saldo cenário R$':best['Saldo cenário R$'].map(brl)}),hide_index=True,width='stretch')
++            st.caption('Pós-fixados: revisão em até um ano. IPCA: cenário com inflação observada repetida, não previsão. Bancos: estatísticas Open Finance, não ofertas. Tesouro: custo integral conservador, sem supor isenção compartilhada.')
++            st.caption('Taxas, vencimentos e fontes das referências selecionadas')
++            campos=['Produto / ativo','Taxa referência %','Indexador','Vencimento','Carência','Liquidez','Aplicação mínima R$','Distribuidor','CNPJ emissor','Fonte','Data fonte','Fonte indexador','Data indexador','Tipo de comparação']
++            st.dataframe(rf.reindex(columns=campos),hide_index=True,width='stretch')
++    with st.expander('Cotas e execução estimada'):
++        e=d.loc[d.Cotas.notna(),['Produto / ativo','Cotas','Preço R$','Valor cotas R$','Valor alvo R$','Situação']].copy()
++        if not e.empty:
++            e['Residual R$']=e['Valor alvo R$']-e['Valor cotas R$'];st.dataframe(e.round(2),hide_index=True,width='stretch');st.caption('Cotas inteiras, preços observados; custos e spread podem reduzir quantidade. Não é ordem de compra.')
++        else:st.info('Nenhum ETF com cotação e triagem suficientes para estimar cotas.')
++    with st.expander('Por que estes ativos? Alternativas, risco e dados'):
++        st.write(r['risco_msg']);risk=r['risco']
++        if risk:st.write(f"Parcela ETF: vol. anualizada {risk['vol']:.2f}%, drawdown observado {risk['drawdown']:.2f}%, {risk['n']} retornos comuns.");st.dataframe(risk['correlacao'].round(2))
++        for item in r['det']:
++            st.markdown('**'+item['classe']+'**')
++            c=item['candidatos'];x=item['comparacao']
++            if not c.empty:st.dataframe(c[['Ativo','Piso decisão','Teto decisão','Completo','Pendências']].round(2),hide_index=True,width='stretch')
++            if not x.empty:st.dataframe(x.round(2),hide_index=True,width='stretch')
++            if item.get('exclusoes'):st.write(pd.DataFrame(item['exclusoes'],columns=['Ativo / emissor','Motivo de exclusão']))
++        st.caption('Piso/teto: intervalo de evidência com pesos acordados; ausência não é zero de qualidade nem nota integral. Ranking de investigação não autoriza compra.')
++        mostrar_decisao(r['out'])
++        st.write(f"Open Finance: {r['bd'].get('consultados',0)}/{r['bd'].get('descobertos',0)} endpoints tentados; não representa todo o mercado.")
++        for e in r['erros']:st.caption(e)
++    st.download_button('Baixar proposta (CSV)',d.to_csv(index=False,sep=';',decimal=',').encode('utf-8-sig'),'carteira_proposta.csv','text/csv')
++    with st.expander('Atualização de fontes'):
++        if st.button('Atualizar históricos e fontes públicas',key='aloc33_atualizar'):
++            for fn in [auto_fund_cache,macro_cache,bancos_cache,tesouro_cache,cdi_cache]:fn.clear()
++            for k in ['fund_auto_data','proposta_33']:st.session_state.pop(k,None)
++            atualizar();st.rerun()
+--- /dev/null
++++ b/alocacao_final.py
+@@ -0,0 +1,179 @@
++"""Camada de saída 3.2. Política de alocação explícita; sem ordens, sem taxas fictícias.
++A proposta (condicional) e o capital com confirmação suficiente são distintos.
++Não há optimização de retorno futuro nem score total imputado.
++"""
++from __future__ import annotations
++from decimal import Decimal, ROUND_DOWN
++import math
++import pandas as pd
++import numpy as np
++from etf_scoring import fin, pesos_categoria
++from portfolio import GRUPOS
++from data_sources import sessoes
++
++RF_BR={'Selic','RF mista','IPCA+','Prefixado'}
++NOMES={'Selic':'Liquidez e pós-fixados','IPCA+':'Proteção contra inflação','Prefixado':'Juros prefixados','RF mista':'Renda fixa mista','Global':'Ações globais','S&P 500':'Ações dos EUA','Nasdaq':'Crescimento tecnológico','Ouro':'Diversificação em ouro','Dólar':'Proteção cambial','RF exterior':'Renda fixa internacional','RF exterior curta':'Tesouro americano curto'}
++
++
++def brl(v):
++    return ('R$ '+f'{float(v):,.2f}'.replace(',','@').replace('.',',').replace('@','.')) if fin(v) else '—'
++
++
++def validar_perfil(p):
++    """O perfil é entrada, não suitability profissional. Reserva já incluída no capital."""
++    if not all(fin(p.get(k)) for k in ('capital','anos','reserva','perda')):raise ValueError('Capital, prazo, reserva e tolerância válidos são necessários.')
++    if not 100<=p['capital']<=1e12 or not .5<=p['anos']<=20 or not 0<=p['reserva']<=p['capital'] or not 0<=p['perda']<=60:raise ValueError('Valores fora dos limites do planejamento.')
++    if p['perfil'] not in ('Conservador','Moderado','Arrojado') or p['objetivo'] not in ('Crescimento patrimonial','Preservação patrimonial','Proteção cambial','Renda periódica'):raise ValueError('Perfil/objetivo inválido.')
++    if p.get('liquidez') not in ('Flexível','Diária para todo o capital'):raise ValueError('Necessidade de liquidez inválida.')
++    return p
++
++
++def metas_cliente(p,politica):
++    validar_perfil(p)
++    if p['objetivo']=='Renda periódica':return {}
++    if p['liquidez']=='Diária para todo o capital':return {'Selic':100.} # fluxo líquido não modelado
++    return politica(p['perfil'],p['anos'],p['objetivo'],p['perda'])
++
++
++def distribuir_centavos(capital,metas):
++    """Soma exata em centavos, sem redistribuir classes indisponíveis."""
++    if not metas:return {}
++    if any(not fin(v) or v<0 for v in metas.values()) or not math.isclose(sum(metas.values()),100,abs_tol=1e-8):raise ValueError('Metas devem somar 100%.')
++    c=int(Decimal(str(capital)).quantize(Decimal('.01'))*100)
++    ex={k:Decimal(c)*Decimal(str(v))/100 for k,v in metas.items()}
++    base={k:int(v.to_integral_value(rounding=ROUND_DOWN)) for k,v in ex.items()}
++    for k in sorted(ex,key=lambda k:(-(ex[k]-base[k]),k))[:c-sum(base.values())]:base[k]+=1
++    return {k:v/100 for k,v in base.items()}
++
++
++def intervalo_decisao(r):
++    """Limites do score completo: ausentes podem variar de 0 a 100.
++    Quality parcial só contribui pela cobertura ORIGINAL, não pelo proxy objetivo.
++    Piso Opportunity já contém os pesos de horizonte e shrink; não reponderar.
++    """
++    q,o,h,c=pesos_categoria(r['Classe'])
++    def intervalo(nota,parcial,cob,ja_piso=False):
++        if fin(nota) and 0<=float(nota)<=100:return float(nota),float(nota)
++        if not fin(parcial) or not fin(cob) or not 0<float(cob)<=1:return 0.,100.
++        cob=float(cob);v=float(parcial) if ja_piso else float(parcial)*cob
++        if not 0<=v<=100*cob+1e-7:return 0.,100.
++        return v,min(100.,v+100*(1-cob))
++    partes=[intervalo(r.get('Quality'),r.get('Quality parcial'),r.get('Cobertura')),
++        intervalo(r.get('Opportunity'),r.get('Piso oportunidade'),r.get('Cobertura sinal'),True),
++        intervalo(r.get('Prazo/risco'),None,None),intervalo(r.get('Contribuição'),None,None)]
++    return sum(w*a for w,(a,b) in zip((q,o,h,c),partes)),sum(w*b for w,(a,b) in zip((q,o,h,c),partes))
++
++
++def preco_recente(t,precos,hoje):
++    v=precos.get(t,{})
++    try:
++        dt=pd.Timestamp(v.get('momento'));h=pd.Timestamp(hoje).normalize()
++        if pd.isna(dt):return None
++        if dt.tzinfo is not None:dt=dt.tz_convert('America/Sao_Paulo').tz_localize(None)
++        dt=dt.normalize()
++        if dt>h or len(sessoes(dt+pd.Timedelta(days=1),h-pd.Timedelta(days=1)))>1:return None
++        pr=v.get('preco');return float(pr) if fin(pr) and pr>0 else None
++    except Exception:return None
++
++
++def candidatos_etf(decision,fund,precos,hoje,p):
++    """Triagem por piso de evidência, nunca score completo fictício.
++    ETF de acumulação não comprovada pode ser mostrado SOMENTE para investigar.
++    Ouro não distribui renda natural: não é ETF acumulador, mas pode ser diversificador.
++    """
++    fmap=fund.set_index('Ativo').to_dict('index');rows=[]
++    for _,r0 in decision.iterrows():
++        r=r0.to_dict();t=r['Ativo'];f=fmap.get(t,{})
++        if t not in GRUPOS or t=='DOLL39' and p['acum']:continue
++        if not fin(r.get('Prazo/risco')) or r['Prazo/risco']<50:continue
++        if not bool(f.get('Histórico apto')==True) or str(f.get('Situação CVM','')).upper().startswith(('CANCEL','LIQUID')):continue
++        if not fin(f.get('n retornos')) or f['n retornos']<60 or not str(f.get('Base retorno','')).startswith('ajustado'):continue
++        if not fin(f.get('Drawdown %')):continue
++        # Limite declarado é da carteira, não de cada cota; usar contribuição da classe
++        # como triagem, sem equipará-la ao drawdown agregado.
++        peso=float(p.get('metas',{}).get(r['Classe'],100))/100
++        if abs(min(0,float(f['Drawdown %'])))*peso>p['perda']:continue
++        if not fin(f.get('Giro mediano R$')) or f['Giro mediano R$']<=0 or not fin(f.get('Cobertura giro')) or f['Cobertura giro']<.8:continue
++        pr=preco_recente(t,precos,hoje)
++        if pr is None:continue
++        # Rendimentos pagos não satisfazem filtro estrito; ouro sem renda natural é permitido para investigar.
++        rend=r.get('Rendimentos');acum_ok=not p['acum'] or rend=='Acumulação' or (r['Classe']=='Ouro' and rend=='Sem renda natural do ouro')
++        if p['acum'] and rend=='Distribuição':continue
++        lo,hi=intervalo_decisao(r)
++        qok=fin(r.get('Quality')) and r['Quality']>=65
++        if fin(r.get('Quality')) and not qok:continue
++        # Um candidato estrutural pode aparecer sem sinal de entrada, mas nunca
++        # recebe nota completa nem autorização de compra. O intervalo evidencia a lacuna.
++        completo=fin(r.get('Decision')) and qok and acum_ok and bool(r.get('Apto pela regra')==True)
++        motivos=[]
++        if not qok:motivos.append('fundamentos incompletos')
++        if not fin(r.get('Opportunity')):motivos.append('sinal móvel parcial/ausente')
++        if not acum_ok:motivos.append('reinvestimento não confirmado')
++        if not completo and not motivos:motivos.append('critérios de decisão não concluídos')
++        if not fin(f.get('Spread %')):motivos.append('spread não verificado')
++        # Score exato só se completo; piso é critério de triagem, não uma nova nota.
++        rows.append({**r,'Piso decisão':lo,'Teto decisão':hi,'Preço cotas':pr,'Completo':bool(completo),'Pendências':'; '.join(motivos),'Fonte ETF':f.get('Fonte'),'Data preço':str(precos[t].get('momento')),'Fonte preço':precos[t].get('intervalo'),'Giro':f.get('Giro mediano R$'),'Drawdown':f.get('Drawdown %'),'Acum OK':acum_ok})
++    return sorted(rows,key=lambda r:(-int(r['Completo']),-int(r['Acum OK']),-r['Piso decisão'],-r['Giro'],r['Ativo']))
++
++
++def renda_compativel(g,comparacao,p):
++    """Só concorrem alternativas economicamente comparáveis. Estatísticas bancárias
++    são condicionais, não ofertas. Prefixados e IPCA não são substitutos de Selic.
++    """
++    if comparacao.empty:return comparacao.copy()
++    d=comparacao.copy();prod=d['Produto'];nome=d['Ativo / instituição'].astype(str);idx=d.get('Indexador',pd.Series('',index=d.index));classe=d.get('Classe',pd.Series('',index=d.index))
++    if g=='Selic':
++        mask=(prod.isin(['CDB','LCI','LCA','RDB'])&idx.isin(['CDI','DI','SELIC'])) | (prod.eq('Tesouro')&nome.str.contains('Selic',case=False)) | (prod.eq('ETF')&classe.eq('Selic'))
++    elif g=='Prefixado':mask=(prod.isin(['CDB','LCI','LCA','RDB'])&idx.eq('PRE_FIXADO'))|(prod.eq('Tesouro')&nome.str.contains('Prefixado',case=False))|(prod.eq('ETF')&classe.eq(g))
++    elif g=='IPCA+':mask=(prod.isin(['CDB','LCI','LCA','RDB'])&idx.eq('IPCA'))|(prod.eq('Tesouro')&nome.str.contains('IPCA',case=False)&~nome.str.contains('Juros',case=False))|(prod.eq('ETF')&classe.eq(g))
++    else:mask=prod.eq('ETF')&classe.eq(g)
++    if p['liquidez']=='Diária para todo o capital':
++        # Bolsa/Tesouro não equivalem a disponibilidade bancária imediata.
++        mask &= prod.isin(['CDB','LCI','LCA','RDB'])&d.get('Liquidez',pd.Series('',index=d.index)).eq('DIARIA')
++    d=d.loc[mask].copy();d['Saldo cenário R$']=pd.to_numeric(d['Saldo cenário R$'],errors='coerce')
++    return d.loc[np.isfinite(d['Saldo cenário R$'])&d['Saldo cenário R$'].gt(0)].sort_values(['Saldo cenário R$','Ativo / instituição'],ascending=[False,True])
++
++
++def montar_carteira(p,metas,decision,fund,precos,hoje,comparacoes=None,historicos=None):
++    """Entrega o plano completo em 100% do capital. Não pressupõe execução de referência.
++    comparacoes: classe -> (DataFrame, dias do cenário); computadas sobre valor da classe.
++    """
++    if 'valor_alvo' in p:
++        from alocacao_multipla import montar_multiplos
++        return montar_multiplos(p,metas,decision,fund,precos,hoje,comparacoes,historicos)
++    # Compatibilidade API 3.2 para chamadas antigas sem valor-alvo.
++    validar_perfil(p);comparacoes=comparacoes or {};cap=round(float(p['capital']),2);res=round(float(p['reserva']),2);disp=round(cap-res,2)
++    cand=candidatos_etf(decision,fund,precos,hoje,{**p,'metas':metas});rows=[];detalhes=[];usados=set()
++    def add(g,valor,produto,status,motivo,**kw):
++        rows.append({'Classe':NOMES.get(g,g),'Grupo':g,'Produto / ativo':produto,'Peso %':100*valor/cap,'Valor alvo R$':valor,'Situação':status,'Por quê / próximo passo':motivo,'Cotas':None,'Preço R$':None,'Valor cotas R$':None,'Saldo cenário R$':None,'Prazo cenário dias':None,'Fonte':None,'Data fonte':None,'Confirmado R$':0.,'Taxa referência %':None,'Indexador':None,'Vencimento':None,'Carência':None,'Distribuidor':None,'Fonte preço':None,**kw})
++    if res>0:add('Reserva separada',res,'Manter reserva fora da carteira','Reserva','Disponibilidade conforme necessidade declarada.')
++    if not metas:
++        if disp:add('Não alocado',disp,'Aguardar definição de fluxo de renda','Pendente','Renda periódica não validada neste universo.')
++        return pd.DataFrame(rows),detalhes
++    for g,valor in distribuir_centavos(disp,metas).items():
++        if not valor:continue
++        pool=[r for r in cand if r['Classe']==g and r['Ativo'] not in usados and r['Preço cotas']<=valor]
++        etf=pool[0] if pool else None
++        comp,dias=comparacoes.get(g,(pd.DataFrame(),None));comp=renda_compativel(g,comp,p)
++        comp_todos=comp.copy()
++        # ETF comparado por saldo não substitui filtro de qualidade/risco e ranking GARCH.
++        if not comp.empty:
++            comp=comp.loc[~comp.Produto.eq('ETF')|comp['Ativo / instituição'].eq(etf['Ativo'] if etf else '')]
++        melhor=comp.iloc[0] if len(comp) else None
++        # Vencedor de cenário bancário NÃO recebe confirmação nem é tratado como oferta.
++        if melhor is not None and melhor.Produto!='ETF':
++            nome=str(melhor['Ativo / instituição']);tipo=str(melhor.Produto)
++            motivo='Maior saldo do cenário comparável consultado; '+('confirmar oferta, vencimento, carência, pagamento de rendimentos, FGC e limite por conglomerado.' if tipo!='Tesouro' else 'confirmar taxa, preço, custos e recompra.')
++            if etf:motivo+=f' Alternativa ETF: {etf["Ativo"]}.'
++            add(g,valor,f'{tipo} — {nome}','Confirmar oferta' if tipo!='Tesouro' else 'Confirmar negociação',motivo,**{'Saldo cenário R$':float(melhor['Saldo cenário R$']),'Prazo cenário dias':dias,'Fonte':melhor.get('Fonte'),'Data fonte':melhor.get('Data'),'Taxa referência %':melhor.get('Taxa referência %') if tipo!='Tesouro' else melhor.get('Taxa compra publicada %'),'Indexador':melhor.get('Indexador'),'Vencimento':melhor.get('Vencimento'),'Carência':melhor.get('Carência'),'Distribuidor':melhor.get('Distribuidor')})
++        elif etf and p['liquidez']!='Diária para todo o capital':
++            t=etf['Ativo'];usados.add(t);pr=etf['Preço cotas'];n=math.floor(valor/pr);v=round(n*pr,2)
++            status='Candidato com dados completos' if etf['Completo'] else 'Verificar ETF'
++            motivo=('Melhor piso de evidência da classe; ' if not etf['Completo'] else 'Melhor nota da classe; ')+str(etf.get('Adequação qualitativa',''))
++            if etf['Pendências']:motivo+='; '+etf['Pendências']
++            # Mesmo candidato completo não é execução/ordem: verificação de risco e custos posterior.
++            add(g,valor,t,status,motivo,**{'Cotas':n,'Preço R$':pr,'Valor cotas R$':v,'Fonte':etf.get('Fonte ETF'),'Data fonte':etf.get('Data preço'),'Fonte preço':etf.get('Fonte preço'),'Saldo cenário R$':float(melhor['Saldo cenário R$']) if melhor is not None else None,'Prazo cenário dias':dias if melhor is not None else None})
++        else:
++            add(g,valor,'Manter valor disponível','Pendente','Sem instrumento comparável com dados suficientes para esta classe e restrição de liquidez.')
++        detalhes.append({'classe':g,'valor':valor,'dias':dias,'candidatos':pd.DataFrame(pool),'comparacao':comp_todos,'comparacao_selecao':comp})
++    return pd.DataFrame(rows),detalhes
+--- /dev/null
++++ b/alocacao_multipla.py
+@@ -0,0 +1,249 @@
++"""Seleção multi-instrumento, v3.3. Política explícita, não execução de ordens.
++Valores em centavos; scores ETF não são comparáveis a taxas de bancos.
++Referências OFB não são ofertas. Nenhuma cotação ou rentabilidade é imputada.
++"""
++from __future__ import annotations
++import math, re
++from decimal import Decimal, ROUND_DOWN
++import numpy as np
++import pandas as pd
++from etf_scoring import fin
++from etf_fundamentals import REGISTRO
++from fontes_automaticas import norm
++from data_sources import bloco_contiguo, base_ajustada, qualidade_historico
++
++BANCOS={'CDB','RDB','LCI','LCA'}
++# Limites de planejamento (não limites regulatórios nem garantias).
++PADROES={'valor_alvo':10000.,'limite_ativo_pct':40.,'limite_emissor_pct':20.,'correlacao_max':.98}
++
++
++def cent(v):
++    return int(Decimal(str(v)).quantize(Decimal('.01'))*100)
++
++
++def piso_cent(v):
++    return int((Decimal(str(v))*100).to_integral_value(rounding=ROUND_DOWN))
++
++
++def politica_multipla(p):
++    d={k:p.get(k,v) for k,v in PADROES.items()}
++    if not all(fin(v) for v in d.values()) or not 100<=d['valor_alvo']<=1e12 or not 1<=d['limite_ativo_pct']<=100 or not 1<=d['limite_emissor_pct']<=100 or not .8<=d['correlacao_max']<=1:
++        raise ValueError('Preferências de diversificação inválidas.')
++    return {k:float(v) for k,v in d.items()}
++
++
++def chaves_emissor(r):
++    """CNPJ raiz e nome canônico: aproximação de identidade, NÃO conglomerado."""
++    nome=norm(r.get('Ativo / instituição',''))
++    nome=re.sub(r'[^a-z0-9]','',nome)
++    raw=str(r.get('CNPJ emissor',''));doc=re.sub(r'\D','',raw)
++    if not nome or nome in ('nan','none','naoidentificado'):return ()
++    return tuple(['nome:'+nome]+(['cnpj:'+doc[:8]] if len(doc)==14 else []))
++
++
++def chave_indice(t):
++    """Metadado já documentado; não é uma medição de holdings."""
++    if t not in REGISTRO:return ''
++    return norm(REGISTRO[t][0])
++
++
++def correlacoes_observadas(historicos,hoje,tickers):
++    """Retornos ajustados de blocos consecutivos; ≥60 pares. Ausência fica NaN."""
++    s={}
++    for t in tickers:
++        try:
++            d=historicos[t];q=qualidade_historico(d,hoje,t)
++            if not q['apto']:continue
++            x,base=base_ajustada(bloco_contiguo(d.loc[d.index<pd.Timestamp(hoje).normalize()]))
++            if not base.startswith('ajustado'):continue
++            r=x.pct_change(fill_method=None).dropna().tail(252)
++            if len(r)>=60:s[t]=r
++        except Exception:continue
++    return pd.concat(s,axis=1).corr(min_periods=60) if s else pd.DataFrame()
++
++
++def fator_bruto(r,fator):
++    """Reconstrói saldo bruto aproximado do cenário líquido somente com IR observado."""
++    ir=r.get('IR %')
++    if not fin(ir) or not 0<=float(ir)<100:return None
++    return 1+max(0.,fator-1)/(1-float(ir)/100)
++
++
++def candidatos_classe(g,pool,comparacao,valor,p,pol):
++    """Normaliza alternativas, mantendo score ETF e saldo comparável em campos separados.
++    Comparação sobre a classe: componentes lineares por capital no modo múltiplo;
++    Tesouro calculado com custo conservador sobre todo valor (sem isenção Selic).
++    """
++    from alocacao_final import renda_compativel
++    comp=renda_compativel(g,comparacao,p);todos=comp.copy();out=[]
++    if p['liquidez']!='Diária para todo o capital':
++        for e in pool:
++            t=e['Ativo'];match=comp.loc[comp.Produto.eq('ETF')&comp['Ativo / instituição'].eq(t)] if not comp.empty else comp
++            r=match.iloc[0].to_dict() if not match.empty else {}
++            pr=float(e['Preço cotas']);giro=float(e['Giro'])
++            # Participação de até 5% da mediana de giro da janela; não é garantia de execução.
++            limite=min(float(p['capital'])*pol['limite_ativo_pct']/100,giro*.05)
++            out.append(dict(id='ETF:'+t,tipo='ETF',nome=t,etf=e,ref=r,emissor=(),indice=chave_indice(t),
++                            minimo=max(1,math.ceil(pr*100-1e-8)),limite=max(0,piso_cent(limite)),
++                            fator=float(r['Saldo cenário R$'])/valor if r else None,score=float(e['Piso decisão'])))
++    for _,r0 in comp.iterrows():
++        r=r0.to_dict();tipo=str(r['Produto']);nome=str(r['Ativo / instituição'])
++        if tipo not in BANCOS|{'Tesouro'}:continue
++        keys=chaves_emissor(r) if tipo in BANCOS else ()
++        if tipo in BANCOS and not keys:continue
++        f=float(r['Saldo cenário R$'])/valor
++        if not math.isfinite(f) or f<=0:continue
++        minimo=r.get('Aplicação mínima R$');minimo=float(minimo) if fin(minimo) and minimo>=0 else None
++        # Mínimo desconhecido não vira zero: permanece somente na tabela de alternativas.
++        if minimo is None:continue
++        limite=float(p['capital'])*pol['limite_emissor_pct']/100 if keys else float(p['capital'])*pol['limite_ativo_pct']/100
++        fb=fator_bruto(r,f) if keys else None
++        if keys and fb is not None:limite=min(limite,250000/fb) # teto prudencial de cenário, não FGC verificado
++        if keys and fb is None:continue # não inferir IR/saldo bruto
++        if tipo in BANCOS and not fin(r.get('Taxa referência %')):continue
++        if tipo=='Tesouro' and not fin(r.get('Taxa compra publicada %')):continue
++        ident=tipo+':'+(keys[0] if keys else norm(nome))+':'+str(r.get('Indexador'))+':'+str(r.get('Vencimento'))
++        out.append(dict(id=ident,tipo=tipo,nome=nome,etf=None,ref=r,emissor=keys,indice='',minimo=max(1,math.ceil(minimo*100-1e-8)),limite=max(0,piso_cent(limite)),fator=f,score=None,bruto=fb))
++    # Mesma referência/mesmo emissor, produto, indexador e faixa: melhor cenário publicado,
++    # não assume que distintas linhas OFB sejam contratos diferentes.
++    ded={}
++    for x in out:
++        old=ded.get(x['id'])
++        if old is None or (x['fator'] or 0)>(old['fator'] or 0):ded[x['id']]=x
++    return list(ded.values()),todos
++
++
++def conflito(x,escolhidos,corr,pol):
++    """Índice idêntico: evita duplicidade; correlação extrema em RV/ouro: filtro de triagem.
++    Correlação ausente NÃO prova diversificação. Emissor repetido na classe não cria nova vaga.
++    """
++    for y in escolhidos:
++        if x['id']==y['id']:return 'instrumento já utilizado'
++        if x['emissor'] and set(x['emissor'])&set(y['emissor']):return 'emissor repetido'
++        if x['tipo']==y['tipo']=='ETF':
++            if x['indice'] and x['indice']==y['indice']:return 'mesmo índice documentado'
++            a,b=x['nome'],y['nome'];g=x['etf']['Classe'];h=y['etf']['Classe']
++            if g in {'Global','S&P 500','Nasdaq','Ouro'} and h in {'Global','S&P 500','Nasdaq','Ouro'} and a in corr.index and b in corr.columns:
++                v=corr.loc[a,b]
++                if fin(v) and v>=pol['correlacao_max']:return f'correlação observada {v:.3f} ≥ limite {pol["correlacao_max"]:.2f}'
++    return ''
++
++
++def capacidade(x,capital,pol,emissores,brutos):
++    c=x['limite']
++    for k in x['emissor']:
++        c=min(c,piso_cent(capital*pol['limite_emissor_pct']/100)-emissores.get(k,0))
++        if x.get('bruto') is not None:c=min(c,max(0,math.floor((25000000-brutos.get(k,0))/x['bruto'])))
++    return max(0,c)
++
++
++def melhor_candidato(pool):
++    """ETF: mantém ordem de evidência/GARCH; banco/Tesouro: saldo líquido comparável.
++    Merge entre famílias somente quando há cenário ETF. Referência sem oferta é condicional.
++    """
++    etf=next((x for x in pool if x['tipo']=='ETF'),None)
++    rf=sorted((x for x in pool if x['tipo']!='ETF'),key=lambda x:(-x['fator'],x['minimo'],x['id']))
++    if not rf:return etf
++    if etf is None:return rf[0]
++    if etf['fator'] is None:return etf # sem comparação válida, não declara banco vencedor
++    return rf[0] if rf[0]['fator']>etf['fator'] else etf
++
++
++def ratear_sobra(escolhidos,resto):
++    """Após ocupar vagas-alvo, redistribui sobra até limites; inteiro e determinístico.
++    Só pondera por piso de decisão quando todos os destinos são ETFs; mistos usam
++    divisão igual, pois score e retorno não têm unidade comum.
++    """
++    while resto>0:
++        dispon=[x for x in escolhidos if x['valor']<x['cap']]
++        if not dispon:break
++        apenas_etf=all(x['tipo']=='ETF' for x in dispon)
++        w=[max(1.,x['score']) if apenas_etf else 1. for x in dispon];total=sum(w);antes=resto
++        propostas=[min(x['cap']-x['valor'],math.floor(antes*v/total)) for x,v in zip(dispon,w)]
++        if not sum(propostas):propostas[0]=1
++        for x,n in zip(dispon,propostas):
++            n=min(n,resto);x['valor']+=n;resto-=n
++        if resto==antes:break
++    return resto
++
++
++def selecionar_classe(pool,valor,p,pol,anteriores,corr,emissores,brutos):
++    """Ocupa parcelas-alvo e, se necessário, redistribui ou acrescenta vagas por limite.
++    Distinção explícita entre candidatos escolhidos e capital sem destino admissível.
++    """
++    resto=cent(valor);lote=cent(pol['valor_alvo']);escolhidos=[];rejeitados=[]
++    # Não explode em milhares de iterações: cada passagem seleciona candidato distinto.
++    dispon=pool.copy()
++    while resto>0 and dispon:
++        alvo=min(resto,lote);aptos=[]
++        for x in dispon:
++            # Restrição de emissor repetido é local à classe; em outras classes usa teto agregado.
++            ref_anteriores=[y for y in anteriores if y['tipo']=='ETF' or y['id']==x['id']]
++            motivo=conflito(x,ref_anteriores+escolhidos,corr,pol)
++            c=capacidade(x,p['capital'],pol,emissores,brutos)
++            if motivo or c<x['minimo']:
++                rejeitados.append((x['nome'],motivo or 'limite de concentração/giro abaixo do mínimo'));continue
++            if x['minimo']>resto:continue
++            aptos.append({**x,'cap':c})
++        pequenos=[x for x in aptos if x['minimo']<=alvo]
++        if pequenos:
++            # Evita selecionar referência de mínimo superior à parcela quando há alternativa apta.
++            x=melhor_candidato(pequenos)
++        elif aptos:
++            x=melhor_candidato(aptos) # mínimo maior que alvo, ainda cabe no saldo da classe
++        else:break
++        n=min(resto,x['cap'],max(alvo,x['minimo']))
++        if n<x['minimo']:break
++        x['valor']=n;escolhidos.append(x);resto-=n
++        dispon=[y for y in dispon if y['id']!=x['id']]
++    resto=ratear_sobra(escolhidos,resto)
++    # Se nenhum lote pequeno coube, ou a redistribuição esgotou limites, um produto
++    # com mínimo maior pode absorver saldo suficiente (sem romper limites).
++    while resto>0:
++        aptos=[]
++        for x in dispon:
++            motivo=conflito(x,[y for y in anteriores if y['tipo']=='ETF' or y['id']==x['id']]+escolhidos,corr,pol)
++            c=capacidade(x,p['capital'],pol,emissores,brutos)
++            if not motivo and x['minimo']<=min(c,resto):aptos.append({**x,'cap':c})
++        x=melhor_candidato(aptos)
++        if x is None:break
++        x['valor']=min(resto,x['cap']);resto-=x['valor'];escolhidos.append(x);dispon=[y for y in dispon if y['id']!=x['id']]
++    for x in escolhidos:
++        for k in x['emissor']:
++            emissores[k]=emissores.get(k,0)+x['valor']
++            brutos[k]=brutos.get(k,0)+math.ceil(x['valor']*x['bruto'])
++    return escolhidos,resto,list(dict.fromkeys(rejeitados))
++
++
++def montar_multiplos(p,metas,decision,fund,precos,hoje,comparacoes=None,historicos=None):
++    from alocacao_final import validar_perfil,distribuir_centavos,candidatos_etf,NOMES
++    validar_perfil(p);pol=politica_multipla(p);comparacoes=comparacoes or {};cap=cent(p['capital']);res=cent(p['reserva']);disp=(cap-res)/100
++    cand=candidatos_etf(decision,fund,precos,hoje,{**p,'metas':metas}) if not decision.empty and not fund.empty else []
++    corr=correlacoes_observadas(historicos or {},hoje,[r['Ativo'] for r in cand]);rows=[];det=[];anteriores=[];emissores={};brutos={}
++    def add(g,v,nome,status,just,**kw):
++        rows.append({'Classe':NOMES.get(g,g),'Grupo':g,'Produto / ativo':nome,'Peso %':100*v/cap,'Valor alvo R$':v/100,'Situação':status,'Por quê / próximo passo':just,'Cotas':None,'Preço R$':None,'Valor cotas R$':None,'Saldo cenário R$':None,'Prazo cenário dias':None,'Fonte':None,'Data fonte':None,'Confirmado R$':0.,'Taxa referência %':None,'Indexador':None,'Vencimento':None,'Carência':None,'Distribuidor':None,'Fonte preço':None,'Fonte indexador':None,'Data indexador':None,'Tipo de comparação':None,'CNPJ emissor':None,'Aplicação mínima R$':None,'Liquidez':None,'Saldo residual cotas R$':None,**kw})
++    if res:add('Reserva separada',res,'Manter reserva fora da carteira','Reserva','Disponibilidade conforme necessidade declarada.')
++    if not metas:
++        if disp:add('Não alocado',cent(disp),'Aguardar definição de fluxo de renda','Pendente','Renda periódica não validada neste universo.')
++        return pd.DataFrame(rows),det
++    for g,valor in distribuir_centavos(disp,metas).items():
++        if not valor:continue
++        pool_etf=[r for r in cand if r['Classe']==g and r['Preço cotas']<=valor]
++        comp,dias=comparacoes.get(g,(pd.DataFrame(),None));pool,todos=candidatos_classe(g,pool_etf,comp,valor,p,pol)
++        escolhidos,sobra,rejeitados=selecionar_classe(pool,valor,p,pol,anteriores,corr,emissores,brutos);anteriores.extend(escolhidos)
++        for x in escolhidos:
++            r=x['ref'];v=x['valor'];saldo=round(x['fator']*v/100,2) if x['fator'] is not None else None
++            if x['tipo']=='ETF':
++                e=x['etf'];pr=e['Preço cotas'];n=int(Decimal(v)/100/Decimal(str(pr)));custo=float((Decimal(n)*Decimal(str(pr))).quantize(Decimal('.01')))
++                status='Candidato com dados completos' if e['Completo'] else 'Verificar ETF'
++                motivo=('Ranking GARCH/fundamentos da classe; '+str(e.get('Adequação qualitativa',''))+'; '+e['Pendências']).rstrip('; ')
++                if len(escolhidos)>1:motivo+='; sobreposição de holdings não verificada automaticamente.'
++                add(g,v,x['nome'],status,motivo,**{'Cotas':n,'Preço R$':pr,'Valor cotas R$':custo,'Saldo residual cotas R$':round(v/100-custo,2),'Fonte':e.get('Fonte ETF'),'Data fonte':e.get('Data preço'),'Fonte preço':e.get('Fonte preço'),'Saldo cenário R$':saldo,'Prazo cenário dias':dias if saldo is not None else None,'Tipo de comparação':r.get('Tipo de comparação')})
++            else:
++                banco=x['tipo'] in BANCOS
++                motivo='Referência de saldo líquido da classe; '
++                motivo+=('confirmar produto, taxa, vencimento, carência, risco de crédito, emissor/conglomerado, FGC (inclusive teto global), exposição existente e disponibilidade na corretora.' if banco else 'confirmar título, taxa, preço, custos e condições de recompra. Títulos públicos compartilham risco soberano.')
++                add(g,v,x['tipo']+' — '+x['nome'],'Confirmar oferta' if banco else 'Confirmar negociação',motivo,**{'Saldo cenário R$':saldo,'Prazo cenário dias':dias,'Fonte':r.get('Fonte'),'Data fonte':r.get('Data'),'Taxa referência %':r.get('Taxa referência %') if banco else r.get('Taxa compra publicada %'),'Indexador':r.get('Indexador'),'Vencimento':r.get('Vencimento'),'Carência':r.get('Carência'),'Distribuidor':r.get('Distribuidor'),'CNPJ emissor':r.get('CNPJ emissor'),'Aplicação mínima R$':r.get('Aplicação mínima R$'),'Liquidez':r.get('Liquidez'),'Fonte indexador':r.get('Fonte indexador'),'Data indexador':r.get('Data indexador'),'Tipo de comparação':r.get('Tipo de comparação')})
++        if sobra:add(g,sobra,'Manter valor disponível','Pendente','Sem candidatos adicionais compatíveis ou limites de diversificação/giro/emissor atingidos. Não forçar alocação.')
++        det.append({'classe':g,'valor':valor,'dias':dias,'candidatos':pd.DataFrame(pool_etf),'comparacao':todos,'comparacao_selecao':todos,'vagas desejadas':math.ceil(cent(valor)/cent(pol['valor_alvo'])),'vagas preenchidas':len(escolhidos),'saldo pendente':sobra/100,'exclusoes':rejeitados})
++    return pd.DataFrame(rows),det
+--- a/app.py
++++ b/app.py
+@@ -62,7 +62,7 @@
+ # ============================================================
+ 
+ st.set_page_config(
+-    page_title="ETF Decision Radar Brasil 3.1",
++    page_title="ETF Decision Radar Brasil 3.3",
+     page_icon="📊",
+     layout="wide",
+     initial_sidebar_state="collapsed",
+@@ -1014,8 +1014,8 @@
+ # ============================================================
+ 
+ def inicializar_estado() -> None:
+-    if st.session_state.get("versao_motor") != "3.1":
+-        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas", "modo_interface", "versao_motor", "rolling_decisao"):
++    if st.session_state.get("versao_motor") != "3.3":
++        for chave in ("radar", "historicos", "precos", "bandas_atuais", "hybrid_rank_atuais", "ativo_selecionado", "diagnosticos", "bandas_brutas", "modo_interface", "versao_motor", "rolling_decisao", "proposta_32", "proposta_33", "pagina_v3"):
+             st.session_state.pop(chave, None)
+     valores_padrao = {
+         "radar": None,
+@@ -1029,7 +1029,7 @@
+         "modo_bandas": "Automático",
+         "diagnosticos": {},
+         "bandas_brutas": {},
+-        "versao_motor": "3.1",
++        "versao_motor": "3.3",
+     }
+ 
+     for chave, valor in valores_padrao.items():
+@@ -1233,6 +1233,9 @@
+     dados['Vol. híbrida 21d (%)']=radar['Vol 21d'].round(3)
+     for t in PERIODOS_CALCULO:
+         dados[t+' · Z']=radar[t.title()+' Z'].round(2)
++    for t in PERIODOS_CALCULO:
++        dados['Rolling '+t.title()+' Z']=radar['Rolling '+t.title()+' Z'].round(2)
++    dados['Sinal para decisão']=radar.apply(lambda r: 'Completo' if pd.notna(r['Opportunity Score']) else ('Parcial' if r['Cobertura Opportunity']>0 else 'Insuficiente'),axis=1)
+     dados['Diagnóstico']=radar.apply(lambda r: ' | '.join(str(r[c]) for c in ['Hybrid Erro','Mensal Erro','Semestral Erro','Anual Erro'] if pd.notna(r[c])) or 'OK',axis=1)
+     return dados
+ 
+@@ -1331,7 +1334,8 @@
+     radar=st.session_state.radar
+     dados = preparar_tabela_exibicao(radar)
+     detalhe=st.toggle('Mostrar tabela técnica completa',value=False,key='radar_detalhe')
+-    styler = estilizar_tabela(dados) if detalhe else dados[['Ativo','Preço atual','Opportunity Score','MENSAL · Z','SEMESTRAL · Z','ANUAL · Z','Confiança sinal','Cobertura histórico','Modelo']]
++    if not detalhe:st.caption('A decisão usa Z móvel, não o Z do calendário. Opportunity parcial é piso de evidência; não é nota completa. Confiança não é probabilidade de lucro.')
++    styler = estilizar_tabela(dados) if detalhe else dados[['Ativo','Preço atual','Sinal para decisão','Opportunity Score','Opportunity parcial','Cobertura Opportunity','Rolling Mensal Z','Rolling Semestral Z','Rolling Anual Z','Confiança sinal']]
+ 
+     evento = st.dataframe(
+         styler,
+@@ -1342,7 +1346,7 @@
+         on_select="rerun",
+         selection_mode="single-row",
+         row_height=34,
+-        column_config={"Ativo":st.column_config.TextColumn(pinned=True),"Cobertura histórico":st.column_config.NumberColumn(format="percent"),"Confiança sinal":st.column_config.NumberColumn(format="percent"),"Cobertura Opportunity":st.column_config.NumberColumn(format="percent"),"Opportunity Score":st.column_config.NumberColumn(format="%.1f")},
++        column_config={"Ativo":st.column_config.TextColumn(pinned=True),"Cobertura histórico":st.column_config.NumberColumn(format="percent"),"Confiança sinal":st.column_config.NumberColumn(format="percent"),"Cobertura Opportunity":st.column_config.NumberColumn(format="percent"),"Opportunity Score":st.column_config.NumberColumn(format="%.1f"),"Opportunity parcial":st.column_config.NumberColumn(format="%.1f")},
+     )
+ 
+     selecionadas = extrair_linhas_selecionadas(evento)
+@@ -1452,7 +1456,7 @@
+             for k,v in levels.items():
+                 if not v['x']: continue
+                 idx=sessoes(data_inicio,data_fim); series=pd.Series(v['y'],index=v['x']).reindex(idx)
+-                v['x']=list(idx); v['y']=series.tolist(); v['texto']=[t]*len(idx)
++                txt=pd.Series(v['texto'],index=v['x']).reindex(idx);v['x']=list(idx); v['y']=series.tolist(); v['texto']=txt.fillna(t).tolist()
+         return out,erros
+ 
+ 
+@@ -1594,6 +1598,7 @@
+                 showlegend=True,
+                 hoverinfo="skip",
+                 legendrank=10 + PERIODOS_CALCULO.index(tipo),
++                visible=True if st.session_state.modo_bandas!="Rolling GARCH" or tipo==st.session_state.get("bandas_visiveis_32","MENSAL") or st.session_state.get("bandas_visiveis_32")=="TODOS" else "legendonly",
+             )
+         )
+ 
+@@ -1617,6 +1622,7 @@
+                     name=f"{estilo['nome']} {nome_nivel}",
+                     legendgroup=tipo,
+                     showlegend=False,
++                    visible=True if st.session_state.modo_bandas!="Rolling GARCH" or tipo==st.session_state.get("bandas_visiveis_32","MENSAL") or st.session_state.get("bandas_visiveis_32")=="TODOS" else "legendonly",
+                     connectgaps=False,
+                     hovertemplate=(
+                         "%{text}<br>"
+@@ -1872,6 +1878,7 @@
+     if st.session_state.modo_bandas=='Rolling GARCH':
+         st.selectbox('Meses do gráfico móvel (ajuste diário, custo computacional)',[3,6,12,24],index=1,key='meses_rolling')
+         st.caption('Rolling avaliado no último fechamento completo; preço intradiário é apenas referência.')
++        st.selectbox('Bandas visíveis inicialmente',['MENSAL','SEMESTRAL','ANUAL','TODOS'],key='bandas_visiveis_32')
+     st.radio("Visualização do preço",["Candles","Linha (fechamento)"],key="tipo_grafico",horizontal=True)
+ 
+     with st.spinner(
+@@ -1936,7 +1943,7 @@
+     escolha=st.radio('Metodologia das bandas',opcoes,index=opcoes.index(st.session_state.modo_bandas),horizontal=True,key='modo_interface')
+     if escolha!=st.session_state.modo_bandas:
+         st.session_state.modo_bandas=escolha; recalcular_visao()
+-    st.caption('Automático: renda fixa dinâmica; demais ativos fixos. Fixo: volatilidade do período inteiro. Dinâmico: retorno esperado e variância acumulada até a data. Rolling: origens de 21/126/252 pregões, fechamento completo. Desvio não é garantia de reversão.')
++    st.caption('Automático: renda fixa dinâmica; demais ativos fixos. Fixo: volatilidade do período inteiro. Dinâmico: retorno esperado e variância acumulada até a data. Rolling: origens de 21/126/252 pregões, fechamento completo; média zero em ativos voláteis, referência Selic/histórica em RF Brasil. Desvio não é garantia de reversão.')
+ 
+ 
+ def renderizar_diagnostico(codigo):
+@@ -2006,27 +2013,31 @@
+ def main() -> None:
+     inicializar_estado()
+ 
+-    if st.session_state.radar is None:
+-        renderizar_cabecalho()
+-        st.info(
+-            "Primeiro carregamento: o painel baixará os históricos e executará "
+-            "os cálculos GARCH dos 18 ativos. Esse primeiro processamento pode "
+-            "levar alguns minutos."
+-        )
+-        with st.spinner(
+-            "Carregando históricos, preços e modelos GARCH pela primeira vez..."
+-        ):
+-            atualizar_dados()
+-        st.rerun()
+-
+     ativo = st.session_state.ativo_selecionado
+ 
+     if ativo:
+         renderizar_grafico(ativo)
+     else:
+-        pagina=st.radio('ETF Decision Radar Brasil 3.1',['Central de Decisão','Radar GARCH','Fundamentos','Decision Radar','Portfólio','Renda fixa','Backtest'],horizontal=True,key='pagina_v3')
++        avancado=st.toggle('Modo avançado — indicadores e simulações',key='modo_avancado_32')
++        pagina=st.radio('ETF Decision Radar Brasil 3.3',['Montar carteira','Central de Decisão','Radar GARCH','Fundamentos','Decision Radar','Portfólio','Renda fixa','Backtest'],horizontal=True,key='pagina_v3') if avancado else 'Montar carteira'
+         hoje=agora_local().normalize()
+-        if pagina=='Central de Decisão':render_central(hoje,limpar_caches_e_atualizar)
++        if pagina!='Montar carteira' and st.session_state.radar is None:
++            renderizar_cabecalho()
++            st.info(
++                "Primeiro carregamento: o painel baixará os históricos e executará "
++                "os cálculos GARCH dos 18 ativos. Esse primeiro processamento pode "
++                "levar alguns minutos."
++            )
++            with st.spinner(
++                "Carregando históricos, preços e modelos GARCH pela primeira vez..."
++            ):
++                atualizar_dados()
++            st.rerun()
++
++        if pagina=='Montar carteira':
++            from allocation_ui import render_alocacao
++            render_alocacao(hoje,limpar_caches_e_atualizar,atualizar_dados)
++        elif pagina=='Central de Decisão':render_central(hoje,limpar_caches_e_atualizar)
+         elif pagina=='Radar GARCH':renderizar_tabela()
+         elif pagina=='Fundamentos':render_fundamentos(hoje)
+         elif pagina=='Decision Radar':
+--- a/backtest.py
++++ b/backtest.py
+@@ -15,7 +15,7 @@
+     return calcular_bandas_periodo,bandas_na_data,inicio_periodo,agora_local
+ 
+ def sinais(codigo,hist,inicio,modo,funcoes=None,selic=None,hoje=None):
+-    hist=hist.sort_index(); inicio=pd.Timestamp(inicio)
++    hist=hist.sort_index().copy();hist.attrs['ticker']=codigo; inicio=pd.Timestamp(inicio)
+     if hoje is not None:hist=hist.loc[hist.index<pd.Timestamp(hoje)]
+     ajustes={}; cache={}; rc={}; rows=[]
+     mes_ant=None;b=None;erro=''
+--- a/decision_ui.py
++++ b/decision_ui.py
+@@ -324,7 +324,7 @@
+     return out.sort_values(['Decision','Triagem','Opportunity'],ascending=False,na_position='last'),a,d,erros
+ 
+ def render_central(hoje,atualizar):
+-    st.header('Central de Decisão · ETF Decision Radar 3.1')
++    st.header('Central de Decisão · ETF Decision Radar 3.3')
+     st.caption('Qualidade e GARCH definem a seleção; dados insuficientes impedem indicação. Painel experimental, não recomendação profissional.')
+     if st.button('Atualizar dados de mercado e fontes públicas',key='central_update',type='primary'):
+         for fn in [auto_fund_cache,macro_cache,bancos_cache,tesouro_cache,cdi_cache]:fn.clear()
+@@ -352,7 +352,8 @@
+         for e in erros:st.caption(e)
+ 
+ def render_portfolio_auto(hoje):
+-    st.header('Carteira automática · sem preenchimento de pesos')
++    st.header('Carteira automática · visão técnica de ETFs')
++    st.caption('Esta visão avançada preserva a seleção legada de um ETF por classe. Para múltiplos instrumentos, bancos e Tesouro, use Montar carteira na tela inicial.')
+     p=controles_perfil('auto_port');out,alvos,d,erros=ranking_auto(hoje,p)
+     st.dataframe(pd.DataFrame({'Classe':list(alvos),'Meta %':list(alvos.values())}),hide_index=True)
+     if p['acum']:st.caption('Filtro estrito de acumulação pode excluir ouro (sem renda natural) e classes sem política comprovada; não redistribui a meta.')
+@@ -393,13 +394,13 @@
+     key=str(pd.Timestamp(hoje).date())
+     with st.spinner('Consultando BCB, referências bancárias e taxas do Tesouro...'):
+         macro,me=macro_cache(key);bancos,bd=bancos_cache(key);tes,te=tesouro_cache(key);d,_,fe=fundamentos(hoje)
+-    for nome,r in macro.items():st.metric(f'{nome} efetivo anualizado · {r["data"]}',f'{r["aa"]*100:.2f}%')
++    for nome,r in macro.items():st.metric(f'{nome} {"observado 12 meses" if nome=="IPCA" else "efetivo anualizado"} · {r["data"]}',f'{r["aa"]*100:.2f}%')
+     st.caption('Cenário: taxas diárias atuais mantidas; ETF usa retorno observado ou aderência histórica ao CDI, sem descontar novamente a taxa do fundo. Não é previsão. Bancos: distribuição de remunerações, não estoque de ofertas.')
+     cdi=None
+     try:cdi=cdi_cache(str((pd.Timestamp(hoje)-pd.Timedelta(days=550)).date()),key)
+     except Exception as e:me.append('CDI histórico: '+str(e))
+     e,ee=comparar_etfs(st.session_state.historicos,d,macro,cap,dias,pregoes,hoje,cdi)
+-    b=comparar_bancos(bancos,macro,cap,dias,pregoes,liq,hoje);t=comparar_tesouro(tes,macro,cap,dias,pregoes,hoje);ref=referencia_cdi(macro,cap,dias,pregoes)
++    b=comparar_bancos(bancos,macro,cap,dias,pregoes,liq,hoje);t=comparar_tesouro(tes,macro,cap,dias,pregoes,hoje,conservador=True);ref=referencia_cdi(macro,cap,dias,pregoes)
+     st.caption("LCI/LCA: nova emissão e integralização a partir de 01/01/2027, IR 5%; anteriores seguem transição da Lei 15.588/2026. Confirme a emissão real antes de contratar.")
+     if not ref.empty:st.write(f"Referência de 100% CDI líquida (não oferta): R$ {ref.iloc[0]['Saldo cenário R$']:,.2f}")
+     # Liquidez diária bancária não equivale a liquidação de bolsa; separar explicitamente.
+@@ -414,13 +415,13 @@
+         st.dataframe(best[['Produto','Ativo / instituição','Saldo cenário R$','Retorno líquido cenário %','Elegibilidade']].round(2),hide_index=True,width='stretch')
+         for _,r in best.iterrows():st.write(f'**{r.Produto}: {r["Ativo / instituição"]}** — R$ {r["Saldo cenário R$"]:,.2f}; {r["Tipo de comparação"]}.')
+         if liq!='Diária' and len(best)>1:
+-            r=best.iloc[0];st.info(f'Maior saldo no cenário consultado: {r["Ativo / instituição"]}. Não é melhor investimento absoluto: risco, liquidez, prazo e disponibilidade diferem.')
++            r=best.iloc[0];st.info('Os líderes por produto têm riscos e prazos diferentes. Não há vencedor global; use Montar carteira para comparar dentro da finalidade de cada parcela.')
+         with st.expander('Todos os resultados, datas, fontes e condições'):st.dataframe(allrows.round(2),hide_index=True,width='stretch');st.download_button('Exportar comparação',allrows.to_csv(index=False).encode('utf-8-sig'),'renda_fixa_auto.csv','text/csv',key=prefixo+'_export')
+     else:st.warning('Nenhuma comparação elegível com as fontes disponíveis. Não foram geradas taxas fictícias.')
+     if not e.empty:
+         st.subheader('Quanto o CDB ou LCI/LCA precisa pagar para superar cada ETF?');st.dataframe(e[['Ativo / instituição','Saldo cenário R$','CDB equivalente % CDI','LCI/LCA equivalente % CDI','Pregões histórico','Tipo de comparação']].round(2),hide_index=True,width='stretch')
+     st.caption(f'Open Finance: {bd["consultados"]}/{bd["descobertos"]} endpoints descobertos consultados; {len(bancos)} registros públicos normalizados. Não confirma oferta no BTG. FGC sujeito a emissor, conglomerado, limites e elegibilidade.')
+     with st.expander('Taxas públicas do Tesouro (inclui títulos não comparáveis no prazo escolhido)'):
+-        st.dataframe(tes,hide_index=True,width='stretch');st.caption('IPCA+ ou títulos com cupom não são projetados sem cenário de inflação/fluxos; saída antecipada de prefixados depende da curva.')
++        st.dataframe(tes,hide_index=True,width='stretch');st.caption('IPCA+ sem cupom: cenário de inflação observada repetida, taxa real constante. Títulos com cupom não são projetados. Saída antecipada depende da curva de juros.')
+     with st.expander('Cobertura, exclusões e diagnóstico das fontes'):
+         for x in me+bd['erros']+([te] if te else [])+ee+fe:st.caption(x)
+--- a/fontes_automaticas.py
++++ b/fontes_automaticas.py
+@@ -16,7 +16,7 @@
+ CVM_CAD='https://dados.cvm.gov.br/dados/FI/CAD/DADOS/registro_fundo_classe.zip'
+ CVM_DAILY='https://dados.cvm.gov.br/dados/FI/DOC/INF_DIARIO/DADOS/inf_diario_fi_{}.zip'
+ TESOURO='https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv'
+-HEADERS={'User-Agent':'ETF-Decision-Radar/3.1 (consulta de dados publicos)','Accept':'*/*'}
++HEADERS={'User-Agent':'ETF-Decision-Radar/3.3 (consulta de dados publicos)','Accept':'*/*'}
+ 
+ def http(url,params=None,timeout=(5,20)):
+     if urlparse(url).scheme!='https':raise ValueError('URL sem HTTPS')
+@@ -61,7 +61,7 @@
+     if None in (minimo,maximo,aporte) or not 0<minimo<=maximo or aporte<0 or not emissor:return None
+     # Taxas em fração decimal segundo padrão OFB; rejeita escala absurda, não converte por palpite.
+     if tipo in ('CDI','DI','SELIC') and maximo>3:return None
+-    if tipo=='PRE_FIXADO' and maximo>1:return None
++    if tipo in ('PRE_FIXADO','IPCA') and maximo>1:return None
+     faixas=[]
+     for p in dist.get('prices',[]):
+         v,w=num(p.get('value')),num(p.get('operationRate'))
+--- a/renda_fixa_auto.py
++++ b/renda_fixa_auto.py
+@@ -19,10 +19,20 @@
+             if (hoje-r.data).days>7:raise ValueError('Taxa diária defasada')
+             out[nome]=dict(aa=float((1+r.valor/100)**252-1),data=str(r.data.date()),fonte=f'https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod}/dados/ultimos/10')
+         except Exception as e:erros.append(f'{nome}: {e}')
++    # IPCA mensal oficial (SGS 433); últimos 12 meses fechados, sem previsão implícita.
++    try:
++        url='https://api.bcb.gov.br/dados/serie/bcdata.sgs.433/dados/ultimos/18'
++        d=pd.DataFrame(http(url,params={'formato':'json'}).json());d['data']=pd.to_datetime(d.data,dayfirst=True);d['valor']=pd.to_numeric(d.valor,errors='coerce')
++        d=d.loc[d.data.dt.to_period('M')<hoje.to_period('M')].sort_values('data').tail(12)
++        meses=pd.PeriodIndex(d.data,freq='M')
++        if len(d)!=12 or not meses.equals(pd.period_range(meses[0],periods=12,freq='M')) or not np.isfinite(d.valor).all() or (d.valor<=-100).any() or hoje.to_period('M').ordinal-meses[-1].ordinal>2:raise ValueError('IPCA acumulado de 12 meses indisponível/defasado')
++        out['IPCA']=dict(aa=float(np.prod(1+d.valor/100)-1),data=str(meses[-1]),fonte=url,metodo='IPCA observado nos últimos 12 meses; repetição hipotética, não previsão')
++    except Exception as e:erros.append(f'IPCA: {e}')
+     return out,erros
+ 
+ def taxa_indexada(indexador,taxa,macro):
+     if indexador=='PRE_FIXADO':return taxa
++    if indexador=='IPCA':return (1+macro['IPCA']['aa'])*(1+taxa)-1 if 'IPCA' in macro else None
+     nome='Selic' if indexador=='SELIC' else 'CDI' if indexador in ('CDI','DI') else None
+     if nome not in macro:return None
+     a=macro[nome]['aa'];return (1+((1+a)**(1/252)-1)*taxa)**252-1
+@@ -34,7 +44,7 @@
+     hoje=pd.Timestamp.now(tz='America/Sao_Paulo').tz_localize(None).normalize() if hoje is None else pd.Timestamp(hoje)
+     rows=[]
+     for _,r in bancos.iterrows():
+-        if r['Aplicação mínima']>capital or r['Indexador'] not in ('CDI','DI','SELIC','PRE_FIXADO'):continue
++        if r['Aplicação mínima']>capital or r['Indexador'] not in ('CDI','DI','SELIC','PRE_FIXADO','IPCA'):continue
+         resgate=r['Resgate']; faixa=r['Vencimento faixa']; car=r['Carência faixa']; ranges={'1_360':(1,360),'361_1080':(361,1080),'1081+':(1081,math.inf)}
+         if faixa not in ranges:continue
+         lo,hi=ranges[faixa]
+@@ -52,7 +62,7 @@
+             val=saldo(capital,a,dias,pregoes,ir);amin=taxa_indexada(r.Indexador,r['Taxa mínima'],macro);amax=taxa_indexada(r.Indexador,r['Taxa máxima'],macro)
+             baixo=saldo(capital,amin,dias,pregoes,ir);alto=saldo(capital,amax,dias,pregoes,ir)
+         except Exception:continue
+-        rows.append({'Produto':r.Produto,'Ativo / instituição':r.Emissor,'Distribuidor':r.Distribuidor,'Indexador':r.Indexador,'Taxa referência %':float(tx)*100,'Saldo cenário R$':val,'Faixa inferior R$':baixo,'Faixa superior R$':alto,'IR %':ir*100,'Liquidez':resgate,'Vencimento':faixa,'Carência':car,'Fonte':r.Fonte,'Data':r.Consulta,'Tipo de comparação':'Referência estatística; confirmar oferta, vencimento, carência e FGC','Elegibilidade':'Condicional — não é oferta'})
++        rows.append({'Produto':r.Produto,'Ativo / instituição':r.Emissor,'Distribuidor':r.Distribuidor,'CNPJ emissor':r.get('CNPJ emissor'),'Aplicação mínima R$':r['Aplicação mínima'],'Indexador':r.Indexador,'Taxa referência %':float(tx)*100,'Saldo cenário R$':val,'Faixa inferior R$':baixo,'Faixa superior R$':alto,'IR %':ir*100,'Liquidez':resgate,'Vencimento':faixa,'Carência':car,'Fonte':r.Fonte,'Data':r.Consulta,'Tipo de comparação':'Referência estatística; confirmar oferta, vencimento, carência e FGC'+('; IPCA 12m observado mantido no cenário; não previsão' if r.Indexador=='IPCA' else ''), 'Fonte indexador':macro.get('IPCA',{}).get('fonte') if r.Indexador=='IPCA' else None, 'Data indexador':macro.get('IPCA',{}).get('data') if r.Indexador=='IPCA' else None,'Elegibilidade':'Condicional — não é oferta'})
+     return pd.DataFrame(rows)
+ 
+ def comparar_etfs(historicos,fundamentos,macro,capital,dias,pregoes,hoje,cdi_hist=None):
+@@ -84,7 +94,7 @@
+         except Exception as e:erros.append(f'{t}: {e}')
+     return pd.DataFrame(rows),erros
+ 
+-def comparar_tesouro(titulos,macro,capital,dias,pregoes,hoje):
++def comparar_tesouro(titulos,macro,capital,dias,pregoes,hoje,conservador=False):
+     rows=[];fim=pd.Timestamp(hoje)+pd.Timedelta(days=dias)
+     for _,r in titulos.iterrows():
+         nome=norm(r['tipo titulo']); venc=r['data vencimento'];tx=float(r['taxa compra manha'])/100
+@@ -93,13 +103,17 @@
+         if 'selic' in nome and 'Selic' in macro:
+             a=(1+macro['Selic']['aa'])*(1+tx)-1;taxa=.002; modo='Selic mantida e spread de compra constante; preço de venda pode variar'
+             # aproxima taxa sobre excesso da posição, assumindo nenhum estoque anterior.
+-            bruto=capital*(1+a)**(pregoes/252);medio=(capital+bruto)/2;taxa*=max(0,medio-10000)/medio
+-        elif 'prefixado' in nome and 'juros' not in nome and venc==fim:
+-            a=tx;taxa=.002;modo='Taxa de compra até vencimento; sem cupom'
+-        else:continue # IPCA/cupom/saída antecipada exigem trajetória de inflação/curva
++            bruto=capital*(1+a)**(pregoes/252);medio=(capital+bruto)/2
++            if not conservador:taxa*=max(0,medio-10000)/medio
++            else:modo+='; custo integral conservador (não presume isenção compartilhada)' 
++        elif 'prefixado' in nome and 'juros' not in nome and (venc==fim or conservador):
++            a=tx;taxa=.002;modo='Taxa de compra até vencimento; sem cupom' if venc==fim else 'Cenário de taxa constante até saída antecipada; marcação a mercado pode gerar perdas'
++        elif conservador and 'ipca' in nome and 'juros' not in nome and 'IPCA' in macro:
++            a=(1+macro['IPCA']['aa'])*(1+tx)-1;taxa=.002;modo='IPCA 12m observado repetido e taxa real constante; sem cupom; saída antecipada sujeita à marcação a mercado'
++        else:continue # cupom/rolagem não modelados
+         try:val=saldo(capital,a,dias,pregoes,taxa_fundo=taxa)
+         except Exception:continue
+-        rows.append({'Produto':'Tesouro','Ativo / instituição':r['tipo titulo']+' '+str(venc.date()),'Saldo cenário R$':val,'Taxa compra publicada %':tx*100,'IR %':ir_regressivo(dias)*100,'Liquidez':'Recompra sujeito a regras e preço de mercado','Data':str(r['data base'].date()),'Fonte':r.Fonte,'Tipo de comparação':modo,'Elegibilidade':'Referência pública; taxa agente não incluída'})
++        rows.append({'Produto':'Tesouro','Ativo / instituição':r['tipo titulo']+' '+str(venc.date()),'Saldo cenário R$':val,'Taxa compra publicada %':tx*100,'Aplicação mínima R$':max(30,float(r['pu compra manha'])/100),'Vencimento':str(venc.date()),'Indexador':'IPCA' if 'ipca' in nome else 'SELIC' if 'selic' in nome else 'PRE_FIXADO','Fonte indexador':macro.get('IPCA',{}).get('fonte') if 'ipca' in nome else None,'Data indexador':macro.get('IPCA',{}).get('data') if 'ipca' in nome else None,'IR %':ir_regressivo(dias)*100,'Liquidez':'Recompra sujeito a regras e preço de mercado','Data':str(r['data base'].date()),'Fonte':r.Fonte,'Tipo de comparação':modo,'Elegibilidade':'Referência pública; taxa agente não incluída'})
+     return pd.DataFrame(rows)
+ 
+ 
+--- a/rolling_garch.py
++++ b/rolling_garch.py
+@@ -8,14 +8,20 @@
+ from radar_core import ajustar_modelo, prever_variancias, niveis_bandas, z_score, MIN_RETORNOS
+ HORIZONTES={'MENSAL':21,'SEMESTRAL':126,'ANUAL':252}
+ 
+-def previsao_origem(hist, origem, selic=None, arch_factory=None):
++def previsao_origem(hist, origem, selic=None, arch_factory=None, politica_media="auto"):
+     treino=bloco_contiguo(hist.loc[hist.index<=origem])
+     if treino.empty or treino.index[-1]!=origem: raise ValueError('Origem sem cotação válida')
+     if hist.attrs.get("ticker") and verificar_eventos(treino,hist.attrs["ticker"]):raise ValueError("Salto econômico no treino da origem; evento a verificar")
+     s,metodo=base_ajustada(treino)
+     r=(100*np.log(s/s.shift())).dropna()
+     b=ajustar_modelo(r,arch_factory); mu=float(r.tail(252).mean()); referencia='Média log até 252 retornos'
+-    if selic is not None:
++    # Renda variável, ouro e câmbio: não anualizar uma alta transitória de uma
++    # amostra jovem. Zero é hipótese do modelo, não retorno observado/previsto.
++    # Mantém a média histórica explícita como opção de pesquisa.
++    if politica_media not in ('auto','historica'):raise ValueError('Política de média inválida')
++    if politica_media=='auto' and hist.attrs.get('ticker') in {'GOLD11','GLDX11','DOLA11','IVVB11','GPUS11','NASD11','WRLD11','VWRA11','MUND11','DOLL39','USDB11'}:
++        mu=0.;referencia='Média zero (hipótese de referência para ativos voláteis)'
++    if selic is not None and (politica_media=='historica' or hist.attrs.get('ticker') not in {'GOLD11','GLDX11','DOLA11','IVVB11','GPUS11','NASD11','WRLD11','VWRA11','MUND11','DOLL39','USDB11'}):
+         # Um pregão de defasagem de publicação. Sem forward fill.
+         taxas=selic.loc[selic.index<origem].reindex(r.index)
+         alinhado=pd.concat([r.rename('r'),taxas.rename('s')],axis=1)
+@@ -28,7 +34,7 @@
+             except ValueError: pass
+     return dict(variancias=prever_variancias(b,252),mu=mu,modelo=b['modelo'],n=b['n'],referencia=referencia,base=metodo,avisos=b['avisos'])
+ 
+-def avaliar(hist, alvo, tipo, cache=None, selic=None, arch_factory=None):
++def avaliar(hist, alvo, tipo, cache=None, selic=None, arch_factory=None, politica_media='auto'):
+     alvo=pd.Timestamp(alvo).normalize(); h=HORIZONTES[tipo]
+     if alvo not in hist.index: raise ValueError('Alvo sem fechamento')
+     idx=sessoes(hist.index.min(),alvo)
+@@ -38,8 +44,9 @@
+     if janela.Close.isna().any():raise ValueError('Lacuna entre origem e alvo')
+     if hist.attrs.get('ticker') and verificar_eventos(janela,hist.attrs['ticker']):raise ValueError('Salto econômico entre origem e alvo; evento a verificar')
+     cache={} if cache is None else cache
+-    if origem not in cache: cache[origem]=previsao_origem(hist,origem,selic,arch_factory)
+-    b=cache[origem]
++    chave=origem if politica_media=='auto' else (origem,politica_media)
++    if chave not in cache: cache[chave]=previsao_origem(hist,origem,selic,arch_factory,politica_media)
++    b=cache[chave]
+     # Ajuste na escala de preço do alvo via fator de evento, não usa retorno do alvo no ajuste.
+     p0=float(hist.loc[origem,'Close']); pt=float(hist.loc[alvo,'Close'])
+     if b['base'].startswith('ajustado'):
+@@ -49,13 +56,13 @@
+     v=niveis_bandas(p0,b['variancias'][:h],b['mu'],'Dinâmico')
+     return {**v,**{k:b[k] for k in ('modelo','n','referencia','base','avisos')},'modo':'Rolling GARCH','data_base':origem,'data_alvo':alvo,'preco_ancora':float(hist.loc[origem,'Close']),'parcial':False,'horizonte':h,'rotulo':f'{h} pregões','unidade_horizonte':'pregões','z':z_score(pt,v),'desvio_pct':100*(pt/v['preco_base']-1),'preco':pt,'tipo':tipo}
+ 
+-def serie_historica(hist,inicio=None,fim=None,tipos=None,selic=None,arch_factory=None):
++def serie_historica(hist,inicio=None,fim=None,tipos=None,selic=None,arch_factory=None,politica_media='auto'):
+     cache={}; linhas=[]; erros=[]; tipos=tuple(HORIZONTES) if tipos is None else tipos
+     datas=hist.index
+     if inicio is not None: datas=datas[datas>=pd.Timestamp(inicio)]
+     if fim is not None: datas=datas[datas<=pd.Timestamp(fim)]
+     for alvo in datas:
+         for tipo in tipos:
+-            try: linhas.append(avaliar(hist,alvo,tipo,cache,selic,arch_factory))
++            try: linhas.append(avaliar(hist,alvo,tipo,cache,selic,arch_factory,politica_media))
+             except Exception as e: erros.append((tipo,str(alvo.date()),str(e)))
+     return pd.DataFrame(linhas),erros
+--- a/test_radar_v3.py
++++ b/test_radar_v3.py
+@@ -116,7 +116,7 @@
+                 a=importlib.import_module('app');a.agora_local=lambda:HOJE+pd.Timedelta(hours=10);a.selic_cache=lambda *x:(pd.Series(dtype=float),'fixture sem Selic')
+                 d=hist(340);a.baixar_historico_diario=lambda t: pd.DataFrame() if t=='DOLL39' else d.tail(70) if t=='GPUS11' else d
+                 a.baixar_preco_mais_recente=lambda t,h:(float(h.Close.iloc[-1]),'fixture',h.index[-1]) if not h.empty else (np.nan,'fixture',pd.NaT)
+-                a.inicializar_estado();self.assertEqual(st.session_state.versao_motor,'3.1');self.assertIsNone(st.session_state.radar)
++                a.inicializar_estado();self.assertEqual(st.session_state.versao_motor,'3.3');self.assertIsNone(st.session_state.radar)
+                 a.atualizar_dados();self.assertEqual(len(st.session_state.radar),18);self.assertEqual(st.session_state.radar.Ativo.nunique(),18)
+                 st.session_state.modo_bandas='Rolling GARCH';a.recalcular_visao();r=st.session_state.radar.set_index('Ativo');self.assertTrue(np.isfinite(r.loc['IVVB11','Opportunity observado']));self.assertTrue(np.isnan(r.loc['IVVB11','Opportunity Score']));self.assertTrue(np.isnan(r.loc['GPUS11','Opportunity Score']));self.assertTrue(np.isfinite(r.loc['GPUS11','Mensal Z']));self.assertTrue(np.isnan(r.loc['DOLL39','Preço atual']))
+                 a.renderizar_resumo_bandas('IVVB11');st.session_state.meses_rolling=3;st.session_state.tipo_grafico='Linha (fechamento)';fig,e=a.montar_grafico_dois_anos('IVVB11');self.assertGreater(len(fig.data),5)
+--- /dev/null
++++ b/test_radar_v32.py
+@@ -0,0 +1,90 @@
++"""Fixtures sintéticas somente para invariantes do software; NÃO dados de mercado."""
++import importlib, math, sys, types, unittest
++from unittest.mock import patch
++import pandas as pd
++import numpy as np
++from alocacao_final import (montar_carteira,metas_cliente,distribuir_centavos,intervalo_decisao,candidatos_etf,renda_compativel,preco_recente,validar_perfil)
++from test_radar_v3 import hist,HOJE,falha,State,cache_data
++from rolling_garch import avaliar
++from portfolio import GRUPOS
++
++P=dict(capital=200000.,anos=10.,perfil='Moderado',objetivo='Crescimento patrimonial',liquidez='Flexível',reserva=0.,perda=15,acum=True)
++METAS={'Selic':25.,'IPCA+':25.,'Global':40.,'Ouro':10.}
++
++def dados(tickers=('LFTS11','B5P211','WRLD11','GLDX11')):
++    f=[];d=[];precos={}
++    for t in tickers:
++        g=GRUPOS[t];r='Sem renda natural do ouro' if g=='Ouro' else 'Acumulação'
++        d.append({'Ativo':t,'Classe':g,'Quality':np.nan,'Quality parcial':80.,'Cobertura':.5,'Opportunity':np.nan,'Piso oportunidade':45.,'Cobertura sinal':.6,'Prazo/risco':90.,'Contribuição':100.,'Decision':np.nan,'Apto pela regra':True,'Rendimentos':r,'Adequação qualitativa':'fixture','Triagem':np.nan})
++        f.append({'Ativo':t,'Histórico apto':True,'n retornos':120,'Base retorno':'ajustado Yahoo','Drawdown %':-10.,'Giro mediano R$':1e6,'Cobertura giro':1.,'Fonte':'https://example.org/fixture','Situação CVM':'ATIVO','Spread %':.1})
++        precos[t]={'preco':113.45,'momento':HOJE-pd.Timedelta(days=1)}
++    return pd.DataFrame(d),pd.DataFrame(f),precos
++
++def ref(prod='CDB',nome='EMISSOR FICTÍCIO DE TESTE',saldo=55000.,idx='CDI',classe=None,liq='DIARIA'):
++    return {'Produto':prod,'Ativo / instituição':nome,'Saldo cenário R$':saldo,'Indexador':idx,'Classe':classe,'Liquidez':liq,'Fonte':'https://example.org/fixture','Data':str(HOJE.date()),'Elegibilidade':'Não é oferta','Taxa referência %':100.}
++
++class TestAlocacao32(unittest.TestCase):
++    def test_centavos(self):self.assertAlmostEqual(sum(distribuir_centavos(100.01,{'a':33.33,'b':33.33,'c':33.34}).values()),100.01,places=8)
++    def test_meta_invalida(self):
++        with self.assertRaises(ValueError):distribuir_centavos(100,{'a':99})
++    def test_perfil(self):
++        with self.assertRaises(ValueError):validar_perfil({**P,'reserva':300000})
++    def test_diaria(self):self.assertEqual(metas_cliente({**P,'liquidez':'Diária para todo o capital'},lambda *a:METAS),{'Selic':100.})
++    def test_renda_periodica(self):self.assertEqual(metas_cliente({**P,'objetivo':'Renda periódica','liquidez':'Diária para todo o capital'},lambda *a:METAS),{})
++    def test_piso_teto(self):
++        r=dados()[0].iloc[2];lo,hi=intervalo_decisao(r);self.assertAlmostEqual(lo,53.);self.assertAlmostEqual(hi,89.)
++    def test_peso_garch(self):
++        r=dados()[0].iloc[2].copy();r['Opportunity']=20.;a=intervalo_decisao(r)[0];r['Opportunity']=90.;self.assertAlmostEqual(intervalo_decisao(r)[0]-a,28.)
++    def test_peso_selic(self):
++        r=dados()[0].iloc[0].copy();r['Opportunity']=20.;a=intervalo_decisao(r)[0];r['Opportunity']=90.;self.assertAlmostEqual(intervalo_decisao(r)[0]-a,14.)
++    def test_parcial_nao_automatico(self):
++        d,f,p=dados();r=candidatos_etf(d,f,p,HOJE,{**P,'metas':METAS});self.assertEqual(len(r),4);self.assertFalse(any(x['Completo'] for x in r))
++    def test_reinvestimento(self):
++        d,f,p=dados();d.loc[d.Ativo.eq('WRLD11'),'Rendimentos']='Distribuição';r=candidatos_etf(d,f,p,HOJE,{**P,'metas':METAS});self.assertNotIn('WRLD11',[x['Ativo'] for x in r]);self.assertIn('GLDX11',[x['Ativo'] for x in r])
++    def test_reinvestimento_desconhecido(self):
++        d,f,p=dados();d.loc[d.Ativo.eq('WRLD11'),'Rendimentos']='Não confirmado';r=candidatos_etf(d,f,p,HOJE,{**P,'metas':METAS});x=next(x for x in r if x['Ativo']=='WRLD11');self.assertFalse(x['Completo']);self.assertIn('reinvestimento não confirmado',x['Pendências'])
++    def test_hist_inapto(self):
++        d,f,p=dados();f.loc[f.Ativo.eq('WRLD11'),'Histórico apto']=False;self.assertNotIn('WRLD11',[x['Ativo'] for x in candidatos_etf(d,f,p,HOJE,{**P,'metas':METAS})])
++    def test_preco(self):self.assertIsNone(preco_recente('X',{'X':{'preco':100,'momento':'2025-01-01'}},HOJE));self.assertIsNone(preco_recente('X',{'X':{'preco':100,'momento':HOJE+pd.Timedelta(days=1)}},HOJE))
++    def test_proposta_200k(self):
++        d,f,p=dados();r,det=montar_carteira(P,METAS,d,f,p,HOJE);self.assertEqual(r['Valor alvo R$'].tolist(),[50000,50000,80000,20000]);self.assertAlmostEqual(r['Peso %'].sum(),100);self.assertEqual(set(r['Situação']),{'Verificar ETF'});self.assertEqual(r['Confirmado R$'].sum(),0);self.assertEqual(len(det),4)
++    def test_reserva(self):
++        d,f,p=dados();r,_=montar_carteira({**P,'reserva':10000},METAS,d,f,p,HOJE);self.assertEqual(r['Valor alvo R$'].sum(),200000);self.assertEqual(r.iloc[0]['Valor alvo R$'],10000)
++    def test_banco_condicional(self):
++        d,f,p=dados();c=pd.DataFrame([ref(),ref('ETF','LFTS11',53000,classe='Selic')]);r,_=montar_carteira(P,METAS,d,f,p,HOJE,{'Selic':(c,365)});self.assertEqual(r.iloc[0]['Situação'],'Confirmar oferta');self.assertEqual(r.iloc[0]['Valor alvo R$'],50000);self.assertEqual(r.iloc[0]['Confirmado R$'],0)
++    def test_etf_vence(self):
++        d,f,p=dados();c=pd.DataFrame([ref(),ref('ETF','LFTS11',56000,classe='Selic')]);r,_=montar_carteira(P,METAS,d,f,p,HOJE,{'Selic':(c,365)});self.assertEqual(r.iloc[0]['Produto / ativo'],'LFTS11');self.assertEqual(r.iloc[0]['Saldo cenário R$'],56000)
++    def test_comparavel(self):
++        c=pd.DataFrame([ref(),ref('CDB',idx='PRE_FIXADO',saldo=1e6),ref('ETF','B5P211',1e6,classe='IPCA+')]);self.assertEqual(len(renda_compativel('Selic',c,P)),1);self.assertEqual(len(renda_compativel('IPCA+',c,P)),1)
++    def test_liquidez_bancaria(self):
++        c=pd.DataFrame([ref(liq='DATA_VENCIMENTO'),ref('ETF','LFTS11',53000,classe='Selic'),ref('LCI',liq='DIARIA')]);x=renda_compativel('Selic',c,{**P,'liquidez':'Diária para todo o capital'});self.assertEqual(x.Produto.tolist(),['LCI'])
++    def test_sem_dados(self):
++        d,f,p=dados();f['Histórico apto']=False;r,_=montar_carteira(P,METAS,d,f,p,HOJE);self.assertEqual(r['Valor alvo R$'].sum(),200000);self.assertTrue(r.Situação.eq('Pendente').all());self.assertTrue(r.Cotas.isna().all())
++    def test_cotas(self):
++        d,f,p=dados();r,_=montar_carteira(P,METAS,d,f,p,HOJE);self.assertTrue((r['Valor cotas R$']<=r['Valor alvo R$']).all());self.assertTrue((r.Cotas==r.Cotas.astype(int)).all())
++    def test_rolling_media(self):
++        d=hist(340);d.attrs['ticker']='GLDX11';a=avaliar(d,d.index[-1],'ANUAL',arch_factory=falha);b=avaliar(d,d.index[-1],'ANUAL',arch_factory=falha,politica_media='historica');self.assertAlmostEqual(a['preco_base'],a['preco_ancora']);self.assertGreater(b['preco_base'],a['preco_base']);self.assertAlmostEqual(a['sigma'],b['sigma'])
++    def test_rolling_media_selic(self):
++        d=hist(340);d.attrs['ticker']='LFTS11';a=avaliar(d,d.index[-1],'MENSAL',arch_factory=falha);self.assertGreater(a['preco_base'],a['preco_ancora'])
++    def test_completo_nao_e_execucao(self):
++        d,f,p=dados();d['Quality']=80.;d['Opportunity']=80.;d['Decision']=80.;r,_=montar_carteira(P,METAS,d,f,p,HOJE);self.assertTrue(r.Situação.eq('Candidato com dados completos').all());self.assertEqual(r['Confirmado R$'].sum(),0.)
++    def test_compara_todos_etfs_sem_trocar_score(self):
++        d,f,p=dados(('LFTS11','LLFT11'));d.loc[d.Ativo.eq('LFTS11'),'Quality parcial']=95.;c=pd.DataFrame([ref('ETF','LFTS11',53000,classe='Selic'),ref('ETF','LLFT11',60000,classe='Selic')]);r,det=montar_carteira(P,{'Selic':100.},d,f,p,HOJE,{'Selic':(c,365)});self.assertEqual(r.iloc[0]['Produto / ativo'],'LFTS11');self.assertEqual(len(det[0]['comparacao']),2)
++    def test_sem_sinal_nao_inventa_nota(self):
++        d,f,p=dados();d['Cobertura sinal']=0.;d['Piso oportunidade']=np.nan;r,_=montar_carteira(P,METAS,d,f,p,HOJE);self.assertTrue(r.Situação.eq('Verificar ETF').all());self.assertTrue(r['Por quê / próximo passo'].str.contains('sinal móvel').all())
++    def test_pipeline_sem_rede(self):
++        d,f,p=dados();st=types.ModuleType('streamlit');st.session_state=State(historicos={t:hist(340) for t in p},precos=p,ultimo_update=HOJE)
++        ui=types.ModuleType('decision_ui');ui.fundamentos=lambda h:(f,{},[]);ui.montar_decision=lambda *a:d;ui.alocacao_estrategica=lambda *a:METAS
++        ui.macro_cache=lambda k:({},[]);ui.bancos_cache=lambda k:(pd.DataFrame(),{});ui.tesouro_cache=lambda k:(pd.DataFrame(),None);ui.cdi_cache=lambda *a:None
++        ui.auto_fund_cache=ui.perfil_global=ui.mostrar_decisao=lambda *a:None
++        saved=sys.modules.pop('allocation_ui',None)
++        try:
++            with patch.dict(sys.modules,{'streamlit':st,'decision_ui':ui}):
++                a=importlib.import_module('allocation_ui')
++                with patch.object(a,'comparar_etfs',return_value=(pd.DataFrame(),[])),patch.object(a,'comparar_bancos',return_value=pd.DataFrame([ref()])),patch.object(a,'comparar_tesouro',return_value=pd.DataFrame()):r=a.gerar_proposta(P,HOJE)
++                self.assertEqual(r['rows']['Valor alvo R$'].sum(),200000);self.assertEqual(r['rows'].iloc[0]['Situação'],'Confirmar oferta');self.assertEqual(r['det'][0]['dias'],365);self.assertEqual(r['det'][1]['dias'],3652)
++        finally:
++            sys.modules.pop('allocation_ui',None)
++            if saved is not None:sys.modules['allocation_ui']=saved
++
++if __name__=='__main__':unittest.main()
+--- /dev/null
++++ b/test_radar_v33.py
+@@ -0,0 +1,116 @@
++"""Fixtures sintéticas exclusivamente para testes; não representam cotações/ofertas."""
++import unittest, math, importlib, sys, types
++from unittest.mock import patch
++import numpy as np
++import pandas as pd
++from test_radar_v32 import P,METAS,dados,ref
++from test_radar_v3 import HOJE,hist,State
++from alocacao_final import montar_carteira,renda_compativel
++from alocacao_multipla import (politica_multipla,cent,selecionar_classe,chaves_emissor,correlacoes_observadas,conflito,ratear_sobra)
++from renda_fixa_auto import taxa_indexada,comparar_bancos,comparar_tesouro,macro_atual
++
++MULTI={**P,'valor_alvo':10000.}
++GLOBAL={'Global':100.}
++
++def banco(nome,produto='CDB',fator=1.1,capital=50000.,cnpj=None,idx='CDI',minimo=100.,ir=15.,liq='DIARIA'):
++    return {**ref(produto,nome,capital*fator,idx=idx,liq=liq),'CNPJ emissor':cnpj,'Aplicação mínima R$':minimo,'IR %':ir,'Vencimento':'1081+','Carência':'1_360','Taxa referência %':100.}
++
++def etf_ref(t,capital=50000.,fator=1.08,g='Selic'):
++    return ref('ETF',t,capital*fator,classe=g)
++
++def run(p=MULTI,metas=METAS,tickers=('LFTS11','B5P211','WRLD11','GLDX11'),comp=None,hs=None):
++    d,f,prices=dados(tickers);return montar_carteira(p,metas,d,f,prices,HOJE,comp,historicos=hs)
++
++class TestMultipla33(unittest.TestCase):
++    def test_regras_padrao(self):self.assertEqual(politica_multipla(P)['valor_alvo'],10000)
++    def test_regras_invalidas(self):
++        for k,v in [('valor_alvo',0),('limite_ativo_pct',101),('limite_emissor_pct',np.nan),('correlacao_max',.5)]:
++            with self.assertRaises(ValueError):politica_multipla({**P,k:v})
++    def test_exemplo_200mil(self):
++        r,det=run(tickers=('LFTS11','B5P211','WRLD11','VWRA11','MUND11','GOLD11','GLDX11'))
++        self.assertEqual(cent(r['Valor alvo R$'].sum()),20000000);g=r[r.Grupo.eq('Global')]
++        self.assertEqual(len(g),2);self.assertEqual(g['Valor alvo R$'].sum(),80000);self.assertEqual(set(g['Valor alvo R$']),{40000});self.assertFalse({'WRLD11','MUND11'}.issubset(set(g['Produto / ativo'])))
++        self.assertEqual(next(x for x in det if x['classe']=='Global')['vagas desejadas'],8)
++    def test_unico_global_redistribui(self):
++        d,f,pr=dados();f.loc[f.Ativo.eq('WRLD11'),'Giro mediano R$']=2000000;r,_=montar_carteira(MULTI,METAS,d,f,pr,HOJE);self.assertEqual(r.loc[r.Grupo.eq('Global'),'Valor alvo R$'].tolist(),[80000.]);self.assertEqual(r['Confirmado R$'].sum(),0)
++    def test_cap_nao_forca(self):
++        r,_=run(p={**MULTI,'limite_ativo_pct':20});g=r[r.Grupo.eq('Global')];self.assertEqual(g['Valor alvo R$'].tolist(),[40000,40000]);self.assertEqual(g.Situação.tolist(),['Verificar ETF','Pendente'])
++    def test_oito_candidatos_fixture(self):
++        p=MULTI;pol=politica_multipla(p);pool=[]
++        for i in range(8):pool.append(dict(id=f'fixture:{i}',tipo='Tesouro',nome=f'fixture {i}',etf=None,ref={},emissor=(),indice='',minimo=100,limite=8000000,fator=1.1-i/1000,score=None))
++        e,s,_=selecionar_classe(pool,80000,p,pol,[],pd.DataFrame(),{},{});self.assertEqual(len(e),8);self.assertEqual([x['valor'] for x in e],[1000000]*8);self.assertEqual(s,0)
++    def test_sobra_centavos(self):
++        r,_=run(p={**MULTI,'capital':200000.03,'reserva':123.45},tickers=('WRLD11','VWRA11','B5P211','GLDX11','LFTS11'))
++        self.assertEqual(sum(map(cent,r['Valor alvo R$'])),20000003);self.assertAlmostEqual(r['Peso %'].sum(),100)
++    def test_reserva_total(self):
++        r,_=run(p={**MULTI,'reserva':200000});self.assertEqual(r.Situação.tolist(),['Reserva']);self.assertEqual(r['Valor alvo R$'].sum(),200000)
++    def test_sem_aprovados(self):
++        d,f,pr=dados();f['Histórico apto']=False;r,_=montar_carteira(MULTI,METAS,d,f,pr,HOJE);self.assertTrue(r.Situação.eq('Pendente').all());self.assertEqual(r['Valor alvo R$'].sum(),200000)
++    def test_bank_distintos(self):
++        c=pd.DataFrame([banco(f'BANCO FIXTURE {i}',fator=1.2-i*.01,cnpj=f'{12345678+i:08d}000100') for i in range(5)]+[etf_ref('LFTS11',fator=1.07)])
++        r,_=run(comp={'Selic':(c,365)});g=r[r.Grupo.eq('Selic')];self.assertEqual(len(g),5);self.assertEqual(g['Valor alvo R$'].tolist(),[10000]*5);self.assertTrue(g.Situação.eq('Confirmar oferta').all());self.assertEqual(g['Confirmado R$'].sum(),0);self.assertAlmostEqual(g.iloc[0]['Saldo cenário R$'],12000.)
++    def test_mesma_raiz(self):
++        c=pd.DataFrame([banco('FIXTURE A',cnpj='12345678000100',fator=1.3),banco('FIXTURE B','LCI',cnpj='12345678000200',fator=1.2),banco('FIXTURE C',cnpj='22345678000100')]);r,_=run(comp={'Selic':(c,365)});g=r[r.Grupo.eq('Selic')];self.assertEqual(len(g),3);self.assertFalse(g['Produto / ativo'].str.contains('FIXTURE B').any());self.assertIn('LFTS11',g['Produto / ativo'].tolist());self.assertEqual(g['Valor alvo R$'].sum(),50000)
++    def test_mesmo_emissor_nome(self):
++        a=chaves_emissor({'Ativo / instituição':'Banco Á S.A.','CNPJ emissor':'12345678000100'});b=chaves_emissor({'Ativo / instituição':'Banco A SA'});self.assertTrue(set(a)&set(b))
++    def test_minimo_desconhecido(self):
++        c=pd.DataFrame([banco('FIXTURE',minimo=np.nan,fator=1.9)]);r,_=run(comp={'Selic':(c,365)});self.assertEqual(r.iloc[0]['Produto / ativo'],'LFTS11')
++    def test_minimo_maior_que_alvo(self):
++        p={**MULTI,'liquidez':'Diária para todo o capital'};c=pd.DataFrame([banco('FIXTURE',minimo=25000,capital=200000.)]);r,_=run(p=p,metas={'Selic':100},comp={'Selic':(c,365)});self.assertEqual(r.iloc[0]['Valor alvo R$'],40000);self.assertEqual(r.iloc[1]['Valor alvo R$'],160000);self.assertEqual(r.iloc[1].Situação,'Pendente')
++    def test_minimo_maior_com_outro_candidato(self):
++        p={**MULTI,'liquidez':'Diária para todo o capital','limite_emissor_pct':100};c=pd.DataFrame([banco('FIXTURE A',minimo=100,capital=200000,fator=1.15),banco('FIXTURE B',minimo=25000,capital=200000,fator=1.1)]);r,_=run(p=p,metas={'Selic':100},comp={'Selic':(c,365)});self.assertEqual(len(r),2);self.assertGreaterEqual(r.iloc[1]['Valor alvo R$'],25000);self.assertEqual(r['Valor alvo R$'].sum(),200000)
++    def test_emissor_agregado_entre_classes(self):
++        c=pd.DataFrame([banco('FIXTURE A',cnpj='12345678000100',capital=100000,fator=1.2)]);ip=pd.DataFrame([banco('FIXTURE B',cnpj='12345678000200',idx='IPCA',capital=100000,fator=1.3)])
++        r,_=run(metas={'Selic':50,'IPCA+':50},tickers=('WRLD11',),comp={'Selic':(c,365),'IPCA+':(ip,3652)})
++        self.assertEqual(r.loc[r.Situação.eq('Confirmar oferta'),'Valor alvo R$'].sum(),40000);self.assertEqual(r['Valor alvo R$'].sum(),200000)
++    def test_teto_bruto(self):
++        p={**MULTI,'capital':1000000,'limite_emissor_pct':100,'liquidez':'Diária para todo o capital'};c=pd.DataFrame([banco('FIXTURE',capital=1000000,fator=1.85,ir=15.)]);r,_=run(p=p,metas={'Selic':100},comp={'Selic':(c,365)});self.assertAlmostEqual(r.iloc[0]['Valor alvo R$'],125000.,places=2);self.assertEqual(r['Valor alvo R$'].sum(),1e6)
++    def test_diaria_exclui_bolsa_e_carencia(self):
++        c=pd.DataFrame([banco('FIXTURE A',capital=200000,liq='DATA_VENCIMENTO'),banco('FIXTURE B',capital=200000)]);r,_=run(p={**MULTI,'liquidez':'Diária para todo o capital'},metas={'Selic':100},comp={'Selic':(c,365)});self.assertNotIn('LFTS11',r['Produto / ativo'].tolist());self.assertFalse(r['Produto / ativo'].str.contains('FIXTURE A').any())
++    def test_cotas_e_residual(self):
++        r,_=run();x=r[r.Cotas.notna()];self.assertTrue((x['Valor cotas R$']<=x['Valor alvo R$']).all());self.assertTrue((x['Saldo residual cotas R$']>=0).all());self.assertTrue((x.Cotas>0).all());self.assertTrue(np.allclose(x['Valor cotas R$']+x['Saldo residual cotas R$'],x['Valor alvo R$']))
++    def test_giro_limita(self):
++        d,f,pr=dados(('WRLD11',));f['Giro mediano R$']=20000;r,_=montar_carteira(MULTI,{'Global':100.},d,f,pr,HOJE);self.assertEqual(r.iloc[0]['Valor alvo R$'],1000);self.assertEqual(r.iloc[1]['Valor alvo R$'],199000)
++    def test_etf_ordem_garch(self):
++        d,f,pr=dados(('WRLD11','MUND11','VWRA11'));d['Quality']=80.;d['Opportunity']=60.;d['Decision']=80.;d.loc[d.Ativo.eq('WRLD11'),'Opportunity']=95.;r,_=montar_carteira(MULTI,{'Global':40,'Selic':60},d,f,pr,HOJE);self.assertEqual(r.iloc[0]['Produto / ativo'],'WRLD11');self.assertNotIn('MUND11',r['Produto / ativo'].tolist());self.assertGreater(r.iloc[0]['Valor alvo R$'],r.iloc[1]['Valor alvo R$'])
++    def test_correlacao_real_calculada_fixture(self):
++        h=hist(340);c=correlacoes_observadas({'WRLD11':h,'VWRA11':h.copy()},HOJE,['WRLD11','VWRA11']);self.assertAlmostEqual(c.loc['WRLD11','VWRA11'],1.)
++        r,det=run(tickers=('WRLD11','VWRA11'),metas={'Global':100},hs={'WRLD11':h,'VWRA11':h.copy()});self.assertEqual(r.Situação.tolist(),['Verificar ETF','Pendente']);self.assertTrue(any('correlação' in v for _,v in det[0]['exclusoes']))
++    def test_correlacao_sem_dados(self):self.assertTrue(correlacoes_observadas({},HOJE,['WRLD11']).empty)
++    def test_rf_comparacao_etf_preserva_score(self):
++        d,f,pr=dados(('LFTS11','LLFT11'));d.loc[d.Ativo.eq('LFTS11'),'Quality parcial']=95.;c=pd.DataFrame([etf_ref('LFTS11',200000,1.08),etf_ref('LLFT11',200000,1.5)]);r,_=montar_carteira(MULTI,{'Selic':100},d,f,pr,HOJE,{'Selic':(c,365)});self.assertEqual(r.iloc[0]['Produto / ativo'],'LFTS11');self.assertNotIn('LLFT11',r['Produto / ativo'].tolist())
++    def test_ref_banco_sem_ir_nao_imputa(self):
++        c=pd.DataFrame([banco('FIXTURE',fator=2.,ir=np.nan)]);r,_=run(comp={'Selic':(c,365)});self.assertEqual(r.iloc[0]['Produto / ativo'],'LFTS11')
++    def test_ipca_filtro(self):
++        c=pd.DataFrame([banco('FIXTURE A',idx='IPCA'),banco('FIXTURE B',idx='CDI'),etf_ref('B5P211',g='IPCA+')]);self.assertEqual(renda_compativel('IPCA+',c,P)['Ativo / instituição'].tolist(),['FIXTURE A','B5P211'])
++    def test_ipca_sem_inflacao(self):self.assertIsNone(taxa_indexada('IPCA',.06,{}))
++    def test_ipca_cupom(self):self.assertAlmostEqual(taxa_indexada('IPCA',.06,{'IPCA':{'aa':.04}}),.1024)
++    def test_ipca_banco(self):
++        b=pd.DataFrame([{'Produto':'CDB','Emissor':'FIXTURE','Distribuidor':'FIXTURE','Indexador':'IPCA','Taxa referência':.06,'Taxa mínima':.05,'Taxa máxima':.07,'Aplicação mínima':100.,'Resgate':'DATA_VENCIMENTO','Vencimento faixa':'1081+','Carência faixa':'1_360','Fonte':'https://example.org','Consulta':str(HOJE.date())}]);m={'IPCA':{'aa':.04,'fonte':'https://example.org','data':'2026-11'}};x=comparar_bancos(b,m,10000,1460,1008,'Todas',HOJE);self.assertEqual(len(x),1);self.assertEqual(x.iloc[0]['Taxa referência %'],6.);self.assertGreater(x.iloc[0]['Saldo cenário R$'],10000);self.assertEqual(x.iloc[0]['Data indexador'],'2026-11');self.assertTrue(comparar_bancos(b,{},10000,1460,1008,'Todas',HOJE).empty)
++    def test_ipca_tesouro(self):
++        t=pd.DataFrame([{'tipo titulo':'Tesouro IPCA+','data vencimento':HOJE+pd.Timedelta(days=4000),'taxa compra manha':6.,'pu compra manha':2000.,'data base':HOJE-pd.Timedelta(days=1),'Fonte':'https://example.org'},{'tipo titulo':'Tesouro IPCA+ com Juros Semestrais','data vencimento':HOJE+pd.Timedelta(days=4000),'taxa compra manha':6.,'pu compra manha':2000.,'data base':HOJE,'Fonte':'https://example.org'}]);m={'IPCA':{'aa':.04,'fonte':'https://example.org','data':'2026-11'}};x=comparar_tesouro(t,m,10000,3650,2520,HOJE,conservador=True);self.assertEqual(len(x),1);self.assertEqual(x.iloc[0]['Indexador'],'IPCA');self.assertTrue(comparar_tesouro(t,{},10000,3650,2520,HOJE,conservador=True).empty);self.assertTrue(comparar_tesouro(t,m,10000,5000,3000,HOJE,conservador=True).empty)
++    def test_tesouro_custo_linear_multi(self):
++        t=pd.DataFrame([{'tipo titulo':'Tesouro Selic','data vencimento':HOJE+pd.Timedelta(days=1000),'taxa compra manha':.1,'pu compra manha':12000.,'data base':HOJE,'Fonte':'https://example.org'}]);m={'Selic':{'aa':.12}};a=comparar_tesouro(t,m,10000,365,252,HOJE,conservador=True).iloc[0]['Saldo cenário R$'];b=comparar_tesouro(t,m,50000,365,252,HOJE,conservador=True).iloc[0]['Saldo cenário R$'];self.assertAlmostEqual(b,a*5)
++    def test_macro_ipca_12_meses(self):
++        class R:
++            def __init__(self,j):self.j=j
++            def json(self):return self.j
++        def http_mock(url,**kw):
++            if '.433/' in url:return R([{'data':d.strftime('%d/%m/%Y'),'valor':'0.4'} for d in pd.date_range(HOJE-pd.DateOffset(months=14),periods=14,freq='MS')])
++            return R([{'data':(HOJE-pd.Timedelta(days=1)).strftime('%d/%m/%Y'),'valor':'0.05'}])
++        with patch('renda_fixa_auto.http',side_effect=http_mock):m,e=macro_atual(HOJE)
++        self.assertIn('IPCA',m);self.assertAlmostEqual(m['IPCA']['aa'],1.004**12-1)
++    def test_pipeline_multi(self):
++        d,f,prices=dados(('LFTS11','B5P211','WRLD11','VWRA11','GLDX11'));st=types.ModuleType('streamlit');st.session_state=State(historicos={},precos=prices,ultimo_update=HOJE)
++        ui=types.ModuleType('decision_ui');ui.fundamentos=lambda h:(f,{},[]);ui.montar_decision=lambda *a:d;ui.alocacao_estrategica=lambda *a:METAS;ui.macro_cache=lambda k:({},[]);ui.bancos_cache=lambda k:(pd.DataFrame(),{});ui.tesouro_cache=lambda k:(pd.DataFrame(),None);ui.cdi_cache=lambda *a:None;ui.auto_fund_cache=ui.perfil_global=ui.mostrar_decisao=lambda *a:None
++        saved=sys.modules.pop('allocation_ui',None)
++        try:
++            with patch.dict(sys.modules,{'streamlit':st,'decision_ui':ui}):
++                a=importlib.import_module('allocation_ui');rr=pd.DataFrame([banco('FIXTURE A'),banco('FIXTURE B',fator=1.2)])
++                with patch.object(a,'comparar_etfs',return_value=(pd.DataFrame(),[])),patch.object(a,'comparar_bancos',return_value=rr),patch.object(a,'comparar_tesouro',return_value=pd.DataFrame()):r=a.gerar_proposta(MULTI,HOJE)
++                self.assertEqual(r['rows']['Valor alvo R$'].sum(),200000);self.assertEqual(len(r['rows'].loc[r['rows'].Grupo.eq('Global')]),2);self.assertIn('valor_alvo',r['p']);self.assertEqual(r['det'][0]['dias'],365)
++        finally:
++            sys.modules.pop('allocation_ui',None)
++            if saved is not None:sys.modules['allocation_ui']=saved
++
++if __name__=='__main__':unittest.main()

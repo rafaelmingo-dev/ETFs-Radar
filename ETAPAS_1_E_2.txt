@@ -1,7 +1,9 @@
-ETF Decision Radar Brasil 3.1 — atualização do repositório existente
+ETF Decision Radar Brasil 3.3 — atualização do repositório existente
 1. Baixe e extraia o ZIP; abra a pasta interna.
 2. No GitHub atual rafaelmingo-dev/ETFs-Radar → Add file → Upload files.
 3. Selecione todos os arquivos visíveis juntos; Commit changes. Não envie o ZIP fechado.
 4. Mantenha .gitignore e .streamlit/config.toml já existentes (idênticos).
 5. Abra https://etfs-radar.streamlit.app/; se necessário Manage app → Reboot app.
 6. Não crie outro repositório ou aplicativo. Consulte README e CONTEXTO_PROJETO.
+
+7. Na tela inicial, preencha os dados e clique GERAR CARTEIRA. Valor-alvo R$10 mil por investimento, configurável em Preferências opcionais. Modo avançado mantém as abas anteriores.

@@ -8,14 +8,20 @@ from data_sources import sessoes, bloco_contiguo, base_ajustada, verificar_event
 from radar_core import ajustar_modelo, prever_variancias, niveis_bandas, z_score, MIN_RETORNOS
 HORIZONTES={'MENSAL':21,'SEMESTRAL':126,'ANUAL':252}
 
-def previsao_origem(hist, origem, selic=None, arch_factory=None):
+def previsao_origem(hist, origem, selic=None, arch_factory=None, politica_media="auto"):
     treino=bloco_contiguo(hist.loc[hist.index<=origem])
     if treino.empty or treino.index[-1]!=origem: raise ValueError('Origem sem cotação válida')
     if hist.attrs.get("ticker") and verificar_eventos(treino,hist.attrs["ticker"]):raise ValueError("Salto econômico no treino da origem; evento a verificar")
     s,metodo=base_ajustada(treino)
     r=(100*np.log(s/s.shift())).dropna()
     b=ajustar_modelo(r,arch_factory); mu=float(r.tail(252).mean()); referencia='Média log até 252 retornos'
-    if selic is not None:
+    # Renda variável, ouro e câmbio: não anualizar uma alta transitória de uma
+    # amostra jovem. Zero é hipótese do modelo, não retorno observado/previsto.
+    # Mantém a média histórica explícita como opção de pesquisa.
+    if politica_media not in ('auto','historica'):raise ValueError('Política de média inválida')
+    if politica_media=='auto' and hist.attrs.get('ticker') in {'GOLD11','GLDX11','DOLA11','IVVB11','GPUS11','NASD11','WRLD11','VWRA11','MUND11','DOLL39','USDB11'}:
+        mu=0.;referencia='Média zero (hipótese de referência para ativos voláteis)'
+    if selic is not None and (politica_media=='historica' or hist.attrs.get('ticker') not in {'GOLD11','GLDX11','DOLA11','IVVB11','GPUS11','NASD11','WRLD11','VWRA11','MUND11','DOLL39','USDB11'}):
         # Um pregão de defasagem de publicação. Sem forward fill.
         taxas=selic.loc[selic.index<origem].reindex(r.index)
         alinhado=pd.concat([r.rename('r'),taxas.rename('s')],axis=1)
@@ -28,7 +34,7 @@ def previsao_origem(hist, origem, selic=None, arch_factory=None):
             except ValueError: pass
     return dict(variancias=prever_variancias(b,252),mu=mu,modelo=b['modelo'],n=b['n'],referencia=referencia,base=metodo,avisos=b['avisos'])
 
-def avaliar(hist, alvo, tipo, cache=None, selic=None, arch_factory=None):
+def avaliar(hist, alvo, tipo, cache=None, selic=None, arch_factory=None, politica_media='auto'):
     alvo=pd.Timestamp(alvo).normalize(); h=HORIZONTES[tipo]
     if alvo not in hist.index: raise ValueError('Alvo sem fechamento')
     idx=sessoes(hist.index.min(),alvo)
@@ -38,8 +44,9 @@ def avaliar(hist, alvo, tipo, cache=None, selic=None, arch_factory=None):
     if janela.Close.isna().any():raise ValueError('Lacuna entre origem e alvo')
     if hist.attrs.get('ticker') and verificar_eventos(janela,hist.attrs['ticker']):raise ValueError('Salto econômico entre origem e alvo; evento a verificar')
     cache={} if cache is None else cache
-    if origem not in cache: cache[origem]=previsao_origem(hist,origem,selic,arch_factory)
-    b=cache[origem]
+    chave=origem if politica_media=='auto' else (origem,politica_media)
+    if chave not in cache: cache[chave]=previsao_origem(hist,origem,selic,arch_factory,politica_media)
+    b=cache[chave]
     # Ajuste na escala de preço do alvo via fator de evento, não usa retorno do alvo no ajuste.
     p0=float(hist.loc[origem,'Close']); pt=float(hist.loc[alvo,'Close'])
     if b['base'].startswith('ajustado'):
@@ -49,13 +56,13 @@ def avaliar(hist, alvo, tipo, cache=None, selic=None, arch_factory=None):
     v=niveis_bandas(p0,b['variancias'][:h],b['mu'],'Dinâmico')
     return {**v,**{k:b[k] for k in ('modelo','n','referencia','base','avisos')},'modo':'Rolling GARCH','data_base':origem,'data_alvo':alvo,'preco_ancora':float(hist.loc[origem,'Close']),'parcial':False,'horizonte':h,'rotulo':f'{h} pregões','unidade_horizonte':'pregões','z':z_score(pt,v),'desvio_pct':100*(pt/v['preco_base']-1),'preco':pt,'tipo':tipo}
 
-def serie_historica(hist,inicio=None,fim=None,tipos=None,selic=None,arch_factory=None):
+def serie_historica(hist,inicio=None,fim=None,tipos=None,selic=None,arch_factory=None,politica_media='auto'):
     cache={}; linhas=[]; erros=[]; tipos=tuple(HORIZONTES) if tipos is None else tipos
     datas=hist.index
     if inicio is not None: datas=datas[datas>=pd.Timestamp(inicio)]
     if fim is not None: datas=datas[datas<=pd.Timestamp(fim)]
     for alvo in datas:
         for tipo in tipos:
-            try: linhas.append(avaliar(hist,alvo,tipo,cache,selic,arch_factory))
+            try: linhas.append(avaliar(hist,alvo,tipo,cache,selic,arch_factory,politica_media))
             except Exception as e: erros.append((tipo,str(alvo.date()),str(e)))
     return pd.DataFrame(linhas),erros

@@ -1,5 +1,3 @@
-ETF Decision Radar 3.1 — execução local em 17/12/2026
-Comando: python -m unittest -v test_radar test_radar_v3 test_radar_v31
 test_ancora (test_radar.TestRadar.test_ancora) ... ok
 test_bandas_dinamicas (test_radar.TestRadar.test_bandas_dinamicas) ... ok
 test_bandas_fixas (test_radar.TestRadar.test_bandas_fixas) ... ok
@@ -72,11 +70,71 @@ test_cdi_benchmark (test_radar_v31.TestRF.test_cdi_benchmark) ... ok
 test_etf_sem_ir (test_radar_v31.TestRF.test_etf_sem_ir) ... ok
 test_lei_transicao (test_radar_v31.TestRF.test_lei_transicao) ... ok
 test_nao_inventa_referencia (test_radar_v31.TestRF.test_nao_inventa_referencia) ... ok
+test_banco_condicional (test_radar_v32.TestAlocacao32.test_banco_condicional) ... ok
+test_centavos (test_radar_v32.TestAlocacao32.test_centavos) ... ok
+test_compara_todos_etfs_sem_trocar_score (test_radar_v32.TestAlocacao32.test_compara_todos_etfs_sem_trocar_score) ... ok
+test_comparavel (test_radar_v32.TestAlocacao32.test_comparavel) ... ok
+test_completo_nao_e_execucao (test_radar_v32.TestAlocacao32.test_completo_nao_e_execucao) ... ok
+test_cotas (test_radar_v32.TestAlocacao32.test_cotas) ... ok
+test_diaria (test_radar_v32.TestAlocacao32.test_diaria) ... ok
+test_etf_vence (test_radar_v32.TestAlocacao32.test_etf_vence) ... ok
+test_hist_inapto (test_radar_v32.TestAlocacao32.test_hist_inapto) ... ok
+test_liquidez_bancaria (test_radar_v32.TestAlocacao32.test_liquidez_bancaria) ... ok
+test_meta_invalida (test_radar_v32.TestAlocacao32.test_meta_invalida) ... ok
+test_parcial_nao_automatico (test_radar_v32.TestAlocacao32.test_parcial_nao_automatico) ... ok
+test_perfil (test_radar_v32.TestAlocacao32.test_perfil) ... ok
+test_peso_garch (test_radar_v32.TestAlocacao32.test_peso_garch) ... ok
+test_peso_selic (test_radar_v32.TestAlocacao32.test_peso_selic) ... ok
+test_pipeline_sem_rede (test_radar_v32.TestAlocacao32.test_pipeline_sem_rede) ... ok
+test_piso_teto (test_radar_v32.TestAlocacao32.test_piso_teto) ... ok
+test_preco (test_radar_v32.TestAlocacao32.test_preco) ... ok
+test_proposta_200k (test_radar_v32.TestAlocacao32.test_proposta_200k) ... ok
+test_reinvestimento (test_radar_v32.TestAlocacao32.test_reinvestimento) ... ok
+test_reinvestimento_desconhecido (test_radar_v32.TestAlocacao32.test_reinvestimento_desconhecido) ... ok
+test_renda_periodica (test_radar_v32.TestAlocacao32.test_renda_periodica) ... ok
+test_reserva (test_radar_v32.TestAlocacao32.test_reserva) ... ok
+test_rolling_media (test_radar_v32.TestAlocacao32.test_rolling_media) ... ok
+test_rolling_media_selic (test_radar_v32.TestAlocacao32.test_rolling_media_selic) ... ok
+test_sem_dados (test_radar_v32.TestAlocacao32.test_sem_dados) ... ok
+test_sem_sinal_nao_inventa_nota (test_radar_v32.TestAlocacao32.test_sem_sinal_nao_inventa_nota) ... ok
+test_bank_distintos (test_radar_v33.TestMultipla33.test_bank_distintos) ... ok
+test_cap_nao_forca (test_radar_v33.TestMultipla33.test_cap_nao_forca) ... ok
+test_correlacao_real_calculada_fixture (test_radar_v33.TestMultipla33.test_correlacao_real_calculada_fixture) ... ok
+test_correlacao_sem_dados (test_radar_v33.TestMultipla33.test_correlacao_sem_dados) ... ok
+test_cotas_e_residual (test_radar_v33.TestMultipla33.test_cotas_e_residual) ... ok
+test_diaria_exclui_bolsa_e_carencia (test_radar_v33.TestMultipla33.test_diaria_exclui_bolsa_e_carencia) ... ok
+test_emissor_agregado_entre_classes (test_radar_v33.TestMultipla33.test_emissor_agregado_entre_classes) ... ok
+test_etf_ordem_garch (test_radar_v33.TestMultipla33.test_etf_ordem_garch) ... ok
+test_exemplo_200mil (test_radar_v33.TestMultipla33.test_exemplo_200mil) ... ok
+test_giro_limita (test_radar_v33.TestMultipla33.test_giro_limita) ... ok
+test_ipca_banco (test_radar_v33.TestMultipla33.test_ipca_banco) ... ok
+test_ipca_cupom (test_radar_v33.TestMultipla33.test_ipca_cupom) ... ok
+test_ipca_filtro (test_radar_v33.TestMultipla33.test_ipca_filtro) ... ok
+test_ipca_sem_inflacao (test_radar_v33.TestMultipla33.test_ipca_sem_inflacao) ... ok
+test_ipca_tesouro (test_radar_v33.TestMultipla33.test_ipca_tesouro) ... ok
+test_macro_ipca_12_meses (test_radar_v33.TestMultipla33.test_macro_ipca_12_meses) ... ok
+test_mesma_raiz (test_radar_v33.TestMultipla33.test_mesma_raiz) ... ok
+test_mesmo_emissor_nome (test_radar_v33.TestMultipla33.test_mesmo_emissor_nome) ... ok
+test_minimo_desconhecido (test_radar_v33.TestMultipla33.test_minimo_desconhecido) ... ok
+test_minimo_maior_com_outro_candidato (test_radar_v33.TestMultipla33.test_minimo_maior_com_outro_candidato) ... ok
+test_minimo_maior_que_alvo (test_radar_v33.TestMultipla33.test_minimo_maior_que_alvo) ... ok
+test_oito_candidatos_fixture (test_radar_v33.TestMultipla33.test_oito_candidatos_fixture) ... ok
+test_pipeline_multi (test_radar_v33.TestMultipla33.test_pipeline_multi) ... ok
+test_ref_banco_sem_ir_nao_imputa (test_radar_v33.TestMultipla33.test_ref_banco_sem_ir_nao_imputa) ... ok
+test_regras_invalidas (test_radar_v33.TestMultipla33.test_regras_invalidas) ... ok
+test_regras_padrao (test_radar_v33.TestMultipla33.test_regras_padrao) ... ok
+test_reserva_total (test_radar_v33.TestMultipla33.test_reserva_total) ... ok
+test_rf_comparacao_etf_preserva_score (test_radar_v33.TestMultipla33.test_rf_comparacao_etf_preserva_score) ... ok
+test_sem_aprovados (test_radar_v33.TestMultipla33.test_sem_aprovados) ... ok
+test_sobra_centavos (test_radar_v33.TestMultipla33.test_sobra_centavos) ... ok
+test_tesouro_custo_linear_multi (test_radar_v33.TestMultipla33.test_tesouro_custo_linear_multi) ... ok
+test_teto_bruto (test_radar_v33.TestMultipla33.test_teto_bruto) ... ok
+test_unico_global_redistribui (test_radar_v33.TestMultipla33.test_unico_global_redistribui) ... ok
 
 ----------------------------------------------------------------------
-Ran 72 tests in 2.775s
+Ran 132 tests in 7.690s
 
 OK
 
-Python 3.13.5 no ambiente de elaboração; arch, streamlit e yfinance ausentes; pandas, numpy, scipy, plotly, exchange_calendars, bs4 e lxml presentes.
-Consulta BCB SGS 12 falhou por DNS (NameResolutionError). Testes locais usam fixtures e mocks; não são cotações, ofertas nem backtests reais.
+Validação adicional: 99 testes anteriores reexecutados (expectativa de versão alterada), 33 novos. Fixtures sintéticas apenas em testes. Compilação sintática via compileall. arch, streamlit e yfinance ausentes; DNS api.bcb.gov.br: gaierror(-3, 'Temporary failure in name resolution'). Sem consulta real de APIs, execução ARCH, Streamlit ou backtest de mercado. Nenhuma taxa, preço ou resultado real alegado a partir de fixtures.
+Patches incremental (3.2 → 3.3) e acumulado de código (3.1 → 3.3): aplicados em cópias separadas e igualdade byte a byte verificada para todos os arquivos cobertos. Inventário AST sem função anterior excluída.

@@ -16,7 +16,7 @@ SPEC='https://github.com/OpenBanking-Brasil/api-opendata-investments/blob/main/s
 CVM_CAD='https://dados.cvm.gov.br/dados/FI/CAD/DADOS/registro_fundo_classe.zip'
 CVM_DAILY='https://dados.cvm.gov.br/dados/FI/DOC/INF_DIARIO/DADOS/inf_diario_fi_{}.zip'
 TESOURO='https://www.tesourotransparente.gov.br/ckan/dataset/df56aa42-484a-4a59-8184-7676580c81e3/resource/796d2059-14e9-44e3-80c9-2d9e30b405c1/download/precotaxatesourodireto.csv'
-HEADERS={'User-Agent':'ETF-Decision-Radar/3.1 (consulta de dados publicos)','Accept':'*/*'}
+HEADERS={'User-Agent':'ETF-Decision-Radar/3.3 (consulta de dados publicos)','Accept':'*/*'}
 
 def http(url,params=None,timeout=(5,20)):
     if urlparse(url).scheme!='https':raise ValueError('URL sem HTTPS')
@@ -61,7 +61,7 @@ def normalizar_banco(item,url,consulta):
     if None in (minimo,maximo,aporte) or not 0<minimo<=maximo or aporte<0 or not emissor:return None
     # Taxas em fração decimal segundo padrão OFB; rejeita escala absurda, não converte por palpite.
     if tipo in ('CDI','DI','SELIC') and maximo>3:return None
-    if tipo=='PRE_FIXADO' and maximo>1:return None
+    if tipo in ('PRE_FIXADO','IPCA') and maximo>1:return None
     faixas=[]
     for p in dist.get('prices',[]):
         v,w=num(p.get('value')),num(p.get('operationRate'))

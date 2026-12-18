@@ -324,7 +324,7 @@ def ranking_auto(hoje,p):
     return out.sort_values(['Decision','Triagem','Opportunity'],ascending=False,na_position='last'),a,d,erros
 
 def render_central(hoje,atualizar):
-    st.header('Central de Decisão · ETF Decision Radar 3.1')
+    st.header('Central de Decisão · ETF Decision Radar 3.3')
     st.caption('Qualidade e GARCH definem a seleção; dados insuficientes impedem indicação. Painel experimental, não recomendação profissional.')
     if st.button('Atualizar dados de mercado e fontes públicas',key='central_update',type='primary'):
         for fn in [auto_fund_cache,macro_cache,bancos_cache,tesouro_cache,cdi_cache]:fn.clear()
@@ -352,7 +352,8 @@ def render_central(hoje,atualizar):
         for e in erros:st.caption(e)
 
 def render_portfolio_auto(hoje):
-    st.header('Carteira automática · sem preenchimento de pesos')
+    st.header('Carteira automática · visão técnica de ETFs')
+    st.caption('Esta visão avançada preserva a seleção legada de um ETF por classe. Para múltiplos instrumentos, bancos e Tesouro, use Montar carteira na tela inicial.')
     p=controles_perfil('auto_port');out,alvos,d,erros=ranking_auto(hoje,p)
     st.dataframe(pd.DataFrame({'Classe':list(alvos),'Meta %':list(alvos.values())}),hide_index=True)
     if p['acum']:st.caption('Filtro estrito de acumulação pode excluir ouro (sem renda natural) e classes sem política comprovada; não redistribui a meta.')
@@ -393,13 +394,13 @@ def render_renda_auto(hoje,prefixo='rfauto',perfil=None):
     key=str(pd.Timestamp(hoje).date())
     with st.spinner('Consultando BCB, referências bancárias e taxas do Tesouro...'):
         macro,me=macro_cache(key);bancos,bd=bancos_cache(key);tes,te=tesouro_cache(key);d,_,fe=fundamentos(hoje)
-    for nome,r in macro.items():st.metric(f'{nome} efetivo anualizado · {r["data"]}',f'{r["aa"]*100:.2f}%')
+    for nome,r in macro.items():st.metric(f'{nome} {"observado 12 meses" if nome=="IPCA" else "efetivo anualizado"} · {r["data"]}',f'{r["aa"]*100:.2f}%')
     st.caption('Cenário: taxas diárias atuais mantidas; ETF usa retorno observado ou aderência histórica ao CDI, sem descontar novamente a taxa do fundo. Não é previsão. Bancos: distribuição de remunerações, não estoque de ofertas.')
     cdi=None
     try:cdi=cdi_cache(str((pd.Timestamp(hoje)-pd.Timedelta(days=550)).date()),key)
     except Exception as e:me.append('CDI histórico: '+str(e))
     e,ee=comparar_etfs(st.session_state.historicos,d,macro,cap,dias,pregoes,hoje,cdi)
-    b=comparar_bancos(bancos,macro,cap,dias,pregoes,liq,hoje);t=comparar_tesouro(tes,macro,cap,dias,pregoes,hoje);ref=referencia_cdi(macro,cap,dias,pregoes)
+    b=comparar_bancos(bancos,macro,cap,dias,pregoes,liq,hoje);t=comparar_tesouro(tes,macro,cap,dias,pregoes,hoje,conservador=True);ref=referencia_cdi(macro,cap,dias,pregoes)
     st.caption("LCI/LCA: nova emissão e integralização a partir de 01/01/2027, IR 5%; anteriores seguem transição da Lei 15.588/2026. Confirme a emissão real antes de contratar.")
     if not ref.empty:st.write(f"Referência de 100% CDI líquida (não oferta): R$ {ref.iloc[0]['Saldo cenário R$']:,.2f}")
     # Liquidez diária bancária não equivale a liquidação de bolsa; separar explicitamente.
@@ -414,13 +415,13 @@ def render_renda_auto(hoje,prefixo='rfauto',perfil=None):
         st.dataframe(best[['Produto','Ativo / instituição','Saldo cenário R$','Retorno líquido cenário %','Elegibilidade']].round(2),hide_index=True,width='stretch')
         for _,r in best.iterrows():st.write(f'**{r.Produto}: {r["Ativo / instituição"]}** — R$ {r["Saldo cenário R$"]:,.2f}; {r["Tipo de comparação"]}.')
         if liq!='Diária' and len(best)>1:
-            r=best.iloc[0];st.info(f'Maior saldo no cenário consultado: {r["Ativo / instituição"]}. Não é melhor investimento absoluto: risco, liquidez, prazo e disponibilidade diferem.')
+            r=best.iloc[0];st.info('Os líderes por produto têm riscos e prazos diferentes. Não há vencedor global; use Montar carteira para comparar dentro da finalidade de cada parcela.')
         with st.expander('Todos os resultados, datas, fontes e condições'):st.dataframe(allrows.round(2),hide_index=True,width='stretch');st.download_button('Exportar comparação',allrows.to_csv(index=False).encode('utf-8-sig'),'renda_fixa_auto.csv','text/csv',key=prefixo+'_export')
     else:st.warning('Nenhuma comparação elegível com as fontes disponíveis. Não foram geradas taxas fictícias.')
     if not e.empty:
         st.subheader('Quanto o CDB ou LCI/LCA precisa pagar para superar cada ETF?');st.dataframe(e[['Ativo / instituição','Saldo cenário R$','CDB equivalente % CDI','LCI/LCA equivalente % CDI','Pregões histórico','Tipo de comparação']].round(2),hide_index=True,width='stretch')
     st.caption(f'Open Finance: {bd["consultados"]}/{bd["descobertos"]} endpoints descobertos consultados; {len(bancos)} registros públicos normalizados. Não confirma oferta no BTG. FGC sujeito a emissor, conglomerado, limites e elegibilidade.')
     with st.expander('Taxas públicas do Tesouro (inclui títulos não comparáveis no prazo escolhido)'):
-        st.dataframe(tes,hide_index=True,width='stretch');st.caption('IPCA+ ou títulos com cupom não são projetados sem cenário de inflação/fluxos; saída antecipada de prefixados depende da curva.')
+        st.dataframe(tes,hide_index=True,width='stretch');st.caption('IPCA+ sem cupom: cenário de inflação observada repetida, taxa real constante. Títulos com cupom não são projetados. Saída antecipada depende da curva de juros.')
     with st.expander('Cobertura, exclusões e diagnóstico das fontes'):
         for x in me+bd['erros']+([te] if te else [])+ee+fe:st.caption(x)

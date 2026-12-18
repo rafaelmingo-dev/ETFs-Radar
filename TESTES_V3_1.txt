@@ -1,0 +1,82 @@
+ETF Decision Radar 3.1 — execução local em 17/12/2026
+Comando: python -m unittest -v test_radar test_radar_v3 test_radar_v31
+test_ancora (test_radar.TestRadar.test_ancora) ... ok
+test_bandas_dinamicas (test_radar.TestRadar.test_bandas_dinamicas) ... ok
+test_bandas_fixas (test_radar.TestRadar.test_bandas_fixas) ... ok
+test_constante (test_radar.TestRadar.test_constante) ... ok
+test_cotahist (test_radar.TestRadar.test_cotahist) ... ok
+test_curto (test_radar.TestRadar.test_curto) ... ok
+test_ewma (test_radar.TestRadar.test_ewma) ... ok
+test_fallback_convergencia (test_radar.TestRadar.test_fallback_convergencia) ... ok
+test_ohlc (test_radar.TestRadar.test_ohlc) ... ok
+test_retorno (test_radar.TestRadar.test_retorno) ... ok
+test_universo (test_radar.TestRadar.test_universo) ... ok
+test_app_radar_graph_and_fundamentos (test_radar_v3.TestIntegracaoMock.test_app_radar_graph_and_fundamentos) ... ok
+test_backtest_execucao_posterior (test_radar_v3.TestV3.test_backtest_execucao_posterior) ... ok
+test_backtest_rolling (test_radar_v3.TestV3.test_backtest_rolling) ... ok
+test_cadastro (test_radar_v3.TestV3.test_cadastro) ... ok
+test_causalidade (test_radar_v3.TestV3.test_causalidade) ... ok
+test_cdb_etf (test_radar_v3.TestV3.test_cdb_etf) ... ok
+test_contribuicao (test_radar_v3.TestV3.test_contribuicao) ... ok
+test_cotas (test_radar_v3.TestV3.test_cotas) ... ok
+test_decision_gate (test_radar_v3.TestV3.test_decision_gate) ... ok
+test_duplicata_valida_prevalece (test_radar_v3.TestV3.test_duplicata_valida_prevalece) ... ok
+test_evidencia_invalida (test_radar_v3.TestV3.test_evidencia_invalida) ... ok
+test_evidencias_validas (test_radar_v3.TestV3.test_evidencias_validas) ... ok
+test_fundamentos_sem_historico (test_radar_v3.TestV3.test_fundamentos_sem_historico) ... ok
+test_giro (test_radar_v3.TestV3.test_giro) ... ok
+test_giro_proxy (test_radar_v3.TestV3.test_giro_proxy) ... ok
+test_ir_fronteiras (test_radar_v3.TestV3.test_ir_fronteiras) ... ok
+test_lacuna (test_radar_v3.TestV3.test_lacuna) ... ok
+test_nav_tracking (test_radar_v3.TestV3.test_nav_tracking) ... ok
+test_numero_br (test_radar_v3.TestV3.test_numero_br) ... ok
+test_original_funcoes (test_radar_v3.TestV3.test_original_funcoes) ... ok
+test_overlap (test_radar_v3.TestV3.test_overlap) ... ok
+test_proposta (test_radar_v3.TestV3.test_proposta) ... ok
+test_qualidade (test_radar_v3.TestV3.test_qualidade) ... ok
+test_risco (test_radar_v3.TestV3.test_risco) ... ok
+test_rolagem (test_radar_v3.TestV3.test_rolagem) ... ok
+test_rolling_evento (test_radar_v3.TestV3.test_rolling_evento) ... ok
+test_rolling_horizontes (test_radar_v3.TestV3.test_rolling_horizontes) ... ok
+test_rolling_sem_horizonte (test_radar_v3.TestV3.test_rolling_sem_horizonte) ... ok
+test_rolling_sem_lacuna (test_radar_v3.TestV3.test_rolling_sem_lacuna) ... ok
+test_score_ausente (test_radar_v3.TestV3.test_score_ausente) ... ok
+test_score_direcao (test_radar_v3.TestV3.test_score_direcao) ... ok
+test_serie_historica (test_radar_v3.TestV3.test_serie_historica) ... ok
+test_volume_preservado (test_radar_v3.TestV3.test_volume_preservado) ... ok
+test_anomalia (test_radar_v31.TestDecisao.test_anomalia) ... ok
+test_ausente_classe (test_radar_v31.TestDecisao.test_ausente_classe) ... ok
+test_backtest_sem_anual_confiavel (test_radar_v31.TestDecisao.test_backtest_sem_anual_confiavel) ... ok
+test_curto_nao_pontua (test_radar_v31.TestDecisao.test_curto_nao_pontua) ... ok
+test_ewma_penalizado (test_radar_v31.TestDecisao.test_ewma_penalizado) ... ok
+test_faltantes_sem_reponderar (test_radar_v31.TestDecisao.test_faltantes_sem_reponderar) ... ok
+test_intraday_nao_oculta_atraso (test_radar_v31.TestDecisao.test_intraday_nao_oculta_atraso) ... ok
+test_pesos (test_radar_v31.TestDecisao.test_pesos) ... ok
+test_quality_piso (test_radar_v31.TestDecisao.test_quality_piso) ... ok
+test_risco_anomalia (test_radar_v31.TestDecisao.test_risco_anomalia) ... ok
+test_spread (test_radar_v31.TestDecisao.test_spread) ... ok
+test_banco_escala_rejeitada (test_radar_v31.TestFontes.test_banco_escala_rejeitada) ... ok
+test_banco_incompleto (test_radar_v31.TestFontes.test_banco_incompleto) ... ok
+test_banco_proporcao (test_radar_v31.TestFontes.test_banco_proporcao) ... ok
+test_cvm_sem_soma (test_radar_v31.TestFontes.test_cvm_sem_soma) ... ok
+test_directory (test_radar_v31.TestFontes.test_directory) ... ok
+test_gestora_identidade (test_radar_v31.TestFontes.test_gestora_identidade) ... ok
+test_gestora_taxas_distintas (test_radar_v31.TestFontes.test_gestora_taxas_distintas) ... ok
+test_identidade_b3 (test_radar_v31.TestFontes.test_identidade_b3) ... ok
+test_identidade_cvm (test_radar_v31.TestFontes.test_identidade_cvm) ... ok
+test_num_ambiguo (test_radar_v31.TestFontes.test_num_ambiguo) ... ok
+test_tesouro_data (test_radar_v31.TestFontes.test_tesouro_data) ... ok
+test_banco_condicional_e_tributo (test_radar_v31.TestRF.test_banco_condicional_e_tributo) ... ok
+test_banco_sem_liquidez (test_radar_v31.TestRF.test_banco_sem_liquidez) ... ok
+test_cdi_benchmark (test_radar_v31.TestRF.test_cdi_benchmark) ... ok
+test_etf_sem_ir (test_radar_v31.TestRF.test_etf_sem_ir) ... ok
+test_lei_transicao (test_radar_v31.TestRF.test_lei_transicao) ... ok
+test_nao_inventa_referencia (test_radar_v31.TestRF.test_nao_inventa_referencia) ... ok
+
+----------------------------------------------------------------------
+Ran 72 tests in 2.775s
+
+OK
+
+Python 3.13.5 no ambiente de elaboração; arch, streamlit e yfinance ausentes; pandas, numpy, scipy, plotly, exchange_calendars, bs4 e lxml presentes.
+Consulta BCB SGS 12 falhou por DNS (NameResolutionError). Testes locais usam fixtures e mocks; não são cotações, ofertas nem backtests reais.

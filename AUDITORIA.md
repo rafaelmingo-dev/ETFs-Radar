@@ -1,60 +1,59 @@
-# Auditoria técnica 3.1 — 17/12/2026
+# Auditoria técnica — ETF Decision Radar Brasil 3.3 — 18/12/2026
 
-A base é o ZIP fornecido nesta solicitação, não um código reconstruído. Commit interno d71d2afbd8358e11165f56c2c889c8c0ded1a3c5 (ver comentário do ZIP original). A análise anterior é preservada em AUDITORIA_V3_0.md. O diff e o inventário AST cobrem todas as funções e linhas alteradas, incluindo auxiliares aninhados; consulte os arquivos completos para a lógica. Nenhuma função original removida intencionalmente. Não se afirma homologação financeira/online.
+## Base e método
 
-## Matriz de revisão: sintomas relatados e ações
+O anexo `ETF-Decision-Radar-Brasil-v3.1(2).zip` foi lido, descompactação íntegra, SHA-256 `5716b7dc3e595183150255b4de64eba870a8143a39de47002d019f4e70cc0bb4`, idêntico ao ZIP v3.1 original disponível nesta conversa. A v3.2 entregue já estava disponível localmente e seu manifesto foi conferido. A base imediata da edição é essa v3.2, evitando regressão na interface e na lógica. Inventários anteriores e auditorias v3.0, v3.1 e v3.2 preservados. Nenhum arquivo de evidências documentais ou dependência alterado. A revisão desta entrega é incremental: inspeção da cadeia de cálculo e dos módulos alterados, comparação de todos os arquivos e AST de todas as funções/métodos/testes, e reexecução da suíte anterior. Não se afirma uma nova homologação independente de todas as linhas antigas. `ALTERACOES.patch` contém o diff incremental de código/documentação operacional; `ALTERACOES_DESDE_V3_1.patch` contém o diff acumulado de código. Os inventários mostram linhas e status, inclusive funções aninhadas. Artefatos gerados de auditoria/inventário/manifestações excluídos do próprio diff por autorreferência.
 
-| Achado v3.0 | Ação v3.1 | Limitação residual |
+## Achados verificados e tratamento
+
+| Achado | Alteração efetiva | Limite residual |
 |---|---|---|
-| LFTS11 sinal anual parcial com n=21 e Z -4,25 dominava ranking | Decisão exclusivamente Rolling de três horizontes, mínimo 100 por origem, shrink por modelo/amostra, bloqueio parcial | Pode continuar sem anual; não reduz exigência para aparecer |
-| LFTS11 79,3% cobertura, bandas interrompidas | Cobertura/atraso pelo último fechamento; bloco consecutivo, duas fontes, sem preencher lacunas | Fonte pode não retornar história completa, data de estreia não universal |
-| B5P211 e IRFM11 volatilidade suspeita 43,09%/53,64% | Triagem de saltos adjacentes ajustados e bloqueio da métrica/sinal/risco; não elimina retornos | Não comprovada causa desses números; exige reconciliação oficial |
-| B3 IncompleteRead | Duas tentativas, transferência em chunks, limite de 600 MB, cache anual, mantém Yahoo quando limpeza alternativa falha | Serviço pode falhar; não testado ao vivo; custo de transferência |
-| GARCH escolhido manualmente na decisão | Rolling sempre calculado para decisão; visualização independente | Alto custo de ajuste histórico; cache, gráfico sob demanda |
-| Z extremo estatístico com diferença pequena em R$ | Desvio percentual separado e limite quando spread documentado supera desvio | Spread e custo de espera não verificados universalmente; não há calibração econômica |
-| Quality parcial 100 com 10% cobertura | Piso/teto objetivo sem reponderar faltantes; nota integral somente quando completa; triagem separada | Rubricas qualitativas e tracking não plenamente automatizados |
-| Fundamentos exigiam importação | Tentativa automática gestora/B3/CVM, datas/identidade exata, PL da competência | HTML dinâmico, dados sem data e cobertura CVM podem impedir coleta; manual opcional permanece |
-| Renda fixa manual | BCB CDI/Selic, Open Finance, Tesouro CSV, ETFs observados, taxas equivalentes | Open Finance não estoque de ofertas; não identifica melhor oferta BTG; taxas futuras não conhecidas; IPCA/cupom sem projeção automática |
-| Regra LCI/LCA | Lei 15.588, transição 2026/2027 e 5% nas novas emissões; comparação matemática de equivalência | confirmar datas de emissão e integralização reais; não consulta conta privada |
-| Carteira manual | Metas automáticas por perfil e prazo, seleção com nota completa, alternativas para investigar e caixa não alocado | Política heurística, não otimização validada; pode não alocar nada; risco conjunto condicionado a dados comuns |
-| Tabelas largas e indicadores técnicos | Central inicial, visão resumida, colunas fixas e formatos, diagnóstico/avançado opcional | Layout real tablet não reproduzido localmente |
-| Pesos anteriores 25% GARCH | 40% padrão, Selic 20%, RF exterior 35%, pesos H 25/35/40 | Não validados economicamente; backtest adicional apenas Opportunity |
-| Irish UCITS | Nenhum adicionado | Confirmação individual BTG pendente |
+| `montar_carteira` selecionava `pool[0]` e um único vencedor por classe | `montar_multiplos` usa fila de candidatos, parcelas-alvo e redistribuição | Seleção heurística, não otimização global de risco/retorno validada |
+| Ausência de divisão por instrumento | Meta R$10 mil editável, quantidade desejada teto(capital da classe / alvo) | Pode exceder a meta para mínimo de produto, redistribuição ou quantidade maior por limites |
+| ETFs de mesmo índice duplicariam exposição | Bloqueia índice documentado idêntico, ticker repetido e alta correlação em ações/ouro | Holdings não coletados automaticamente; correlação não mede sobreposição direta; ausência não prova diversificação |
+| Risco de concentração bancária por referências distintas | Raiz CNPJ/nome canônico, uma referência por emissor na classe e limite agregado entre classes | Não identifica conglomerados completos, posição prévia, rating de crédito ou FGC efetivo |
+| Aporte mínimo desconhecido | Exclui referência do plano se mínimo não observado | Faixas OFB não são disponibilidade nem vencimento específico |
+| Selic x RF mista não são equivalentes | Preserva grupos e filtros de finalidade | RF mista não é inserida automaticamente no lugar de Selic pura |
+| Comparação IPCA+ limitada a ETFs | SGS 433, cupom OFB IPCA, Tesouro sem cupom e filtros por vencimento | IPCA passado repetido e taxa real constante são cenário; não são previsão nem garantia de valor de resgate |
+| Custódia Tesouro depende do valor consolidado | Cenário múltiplo conservador de custo integral 0,2% a.a.; proporcionalidade ao valor | Pode subestimar saldo Selic se houver isenção; agente/custos individuais não modelados |
+| Excesso de dados na tela | Tabela com classe, instrumento, taxa quando disponível, peso, valor e situação; demais detalhes em expansores | Não homologada visualmente no tablet nesta sessão |
+| Carteira antiga não distinguia múltiplas metas | Soma exata em centavos incluindo reserva/pendências, cotas inteiras e residual | Não gera ordens, não usa preços futuros |
+| Proposta pode herdar informações de sessão | Versão do estado atualizada, proposta 3.3 por snapshot, novo formulário | Não é portal multiusuário nem gestor de carteira real |
 
-## Arquivo por arquivo
+## Política e invariantes
 
-| Arquivo | Revisão |
+Meta estratégica anterior preservada. Exemplo de cálculo: capital R$200 mil, perfil moderado, 10 anos, crescimento, sem reserva e liquidez flexível -> R$50 mil Selic, R$50 mil IPCA+, R$80 mil global, R$20 mil ouro. Vagas desejadas 5/5/8/2. Não é proposta de compra real. Se dois ETFs globais de índices distintos, dados aptos e sem correlação impeditiva, scores iguais, capacidade suficiente, o algoritmo distribui R$40 mil em cada após ocupar lotes iniciais. Se só um candidato, pode receber a classe inteira apenas se os limites permitirem. Nenhuma necessidade de preencher vagas artificialmente.
+
+- Ordem ETF herdada: completo, acumulação, piso, giro, ticker. Intervalo da decisão conserva pesos Quality/Opportunity/prazo/carteira = 40/40/10/10, Selic 40/20/30/10, RF exterior 45/35/10/10. Horizontes 25/35/40. Score parcial não equivale a nota integral. O GARCH influencia o ranking, e o piso de decisão influencia a divisão de sobra quando só há ETFs com capacidade. Bancos não recebem um score ETF artificial. Não muda GARCH, Hybrid, bandas ou backtest anterior.
+- Limites padrão 40% por ETF/título público, 20% por identidade bancária, 5% giro mediano ETF, correlação máxima (bloqueio ≥) 0,98 para classes voláteis enumeradas. Editáveis exceto giro. São escolhas de política sem calibração econômica. Exposição pelo capital total incluindo reserva. Emissor: raiz CNPJ e nome; teto bruto aproximado por identidade 250 mil (IR de cenário conhecido). Não comprova FGC. Limite global de pagamentos FGC R$1 milhão em 4 anos e posições existentes não são conhecidos/garantidos. Confirmar em fonte oficial https://www.fgc.org.br/pt-br/sobre-garantia-fgc.
+- Distribuição: primeiro vagas de até alvo (ou mínimo maior se não houver alternativa menor e couber), depois sobra proporcional ao piso de decisão apenas entre ETFs quando todos os destinos com capacidade são ETFs; mistura ou RF pura divide igualmente a sobra. Se precisar, novas vagas compatíveis até esgotar candidatos. Centavos e limites não excedidos. Sem instrumento admissível, 'Pendente'. Correlação calculada somente com retornos ajustados no bloco consecutivo anterior a hoje, até 252, ≥60 pares. Sem dados, não há correlação inferida. O agrupamento por índice usa registro já existente.
+- RF: referências OFB somente PF e esquemas previstos, mínimo real conhecido, IR e taxa finitos; faixas não confirmam carência/vencimento. IPCA+ cupom sobre 100% do indexador conforme esquema oficial: https://raw.githubusercontent.com/OpenBanking-Brasil/api-opendata-investments/main/swagger.yaml (EnumInvestmentsFixedIncomeBankIndexer). SGS 433 mensal, 12 meses completos consecutivos, última competência até 2 meses de defasagem; sem IPCA, sem cenário para IPCA+. Tesouro: https://www.tesourotransparente.gov.br/temas/divida-publica-federal/tesouro-direto ; taxa publicada e vencimento >= fim do cenário, sem cupom; trajetória de juros constante, não preço futuro garantido; custódia integral conservadora para escalonamento. Sem rolagem. Selic revisa até 365 dias, demais prazos do objetivo quando calendário suporta. OFB `PRE_FIXADO` pode conter operação mista conforme esquema, logo continua referência condicional, não contrato comprovado.
+- Uma referência bancária jamais tem `Confirmado R$ > 0`. Candidato ETF completo também não é execução. Produtos com risco de crédito, condições e documentação não verificadas são explicitamente condicionais. A parcela ETF de risco é contribuição histórica, não risco agregado completo; nenhuma indicação de garantia de perda máxima.
+
+## Revisão por arquivo (código)
+
+| Arquivo | Verificação/alteração |
 |---|---|
-| app.py | Estado v3.1, carregamento defensivo, ranking móvel independente, diagnóstico, central e sete páginas, backtest pesos; rotinas de gráfico e indicadores originais preservadas |
-| radar_core.py | Transferência COTAHIST com retry; cálculo original GARCH/EWMA, parser e Selic preservados |
-| data_sources.py | Atraso do fechamento, triagem de eventos e validade do bloco; não completa lacunas |
-| rolling_garch.py | Valida salto na origem e horizonte com ticker; mantém causalidade original e ajuste de escala |
-| etf_fundamentals.py | Métricas suspensas diante de série não apta, campos de fonte/CVM, snapshots documentais; campos sem prova em branco |
-| etf_scoring.py | Pesos padrão e por categoria, confiança, piso objetivo e cobertura, preserva Quality original |
-| fontes_automaticas.py | NOVO: HTTP HTTPS/timeout/retry; diretório OFB, parsing, paginação, CVM ZIP, identidade B3, gestora HTML, Tesouro CSV |
-| renda_fixa_auto.py | NOVO: macro, comparações condicionais banco/ETF/Tesouro, benchmark CDI |
-| comparador_renda_fixa.py | Regra de IR de novas LCI/LCA; simulador original mantido |
-| portfolio.py | Bloqueio de saltos no risco; seleção por classe e sobreposição originais preservadas |
-| decision_ui.py | Central e perfil compartilhado, coleta automática, ranking e carteira/renda fixa automáticas, manual opcional |
-| backtest.py | Comparação dos pesos por horizonte sem fundamentos retrospectivos; antigo CLI e métodos mantidos |
-| evidencias_oficiais.csv | Snapshots documentais anteriores mantidos; evidências LLFT11 CNPJ e reinvestimento B5P211/IRFM11 adicionadas. Sem mercado fictício |
-| test_radar.py | Mantido byte a byte |
-| test_radar_v3.py | Mantém testes existentes; atualiza expectativas de peso/versão e integração com mock de fonte |
-| test_radar_v31.py | 28 novos testes offline |
-| requirements.txt | BeautifulSoup4 acrescido; dependências anteriores mantidas |
-| .streamlit/config.toml, .gitignore | Idênticos ao ZIP base |
-| README.md, ETAPAS_1_E_2.txt | Atualização operacional e metodológica |
-| AUDITORIA_V3_0.md | Cópia byte a byte da auditoria anterior |
-| CONTEXTO_PROJETO.md | Checkpoint para nova conversa |
-| INVENTARIO_FUNCOES.md | Inventário AST comparativo, linhas antigas/novas, status e docstrings |
-| TESTES.txt | Saída real de execução e limitações |
-| ALTERACOES.patch | Diff aplicável, exclui o próprio patch e manifesto (autorreferência); inclui novas linhas e arquivos |
-| MANIFESTO_SHA256.txt | Hashes para todos os demais arquivos do pacote |
+| `app.py` | estado, versão e navegação 3.3; mantém histórico, gráficos e atualização |
+| `allocation_ui.py` | pipeline preservado com comparador conservador e históricos para correlação; formulário e proposta múltipla; taxas/identidade, totais, contagem de vagas, pendências, risco e exportação |
+| `alocacao_final.py` | `renda_compativel` inclui IPCA+; `montar_carteira` delega novo modo quando valor-alvo informado; legado intacto para chamadas antigas |
+| `alocacao_multipla.py` | novo motor de seleção, identidade, filtros, capacidades, lotes, rateio, composição e detalhes |
+| `renda_fixa_auto.py` | IPCA 12 meses, cupom, comparação IPCA+ e prefixado sem cupom com cenário; campos de identidade/mínimo/competência e custódia conservadora |
+| `fontes_automaticas.py` | validação de escala cupom IPCA e identificação da versão; esquema e conectores anteriores preservados |
+| `decision_ui.py` | rótulos atualizados e opção avançada RF com novo cenário; Portfólio técnico antigo explicitamente identificado |
+| `etf_scoring.py` | sem alterações: pesos, Z, confiança, coberturas e filtros mantidos |
+| `etf_fundamentals.py` | sem alterações: evidências/registro, fontes e fundamentos mantidos |
+| `radar_core.py` | sem alterações: OHLC, COTAHIST, GARCH, EWMA, variâncias, bandas, retorno |
+| `data_sources.py` | sem alterações: qualidade, calendário, base ajustada, giro, eventos |
+| `rolling_garch.py` | sem alterações: origens causais, horizontes, política média da 3.2 |
+| `portfolio.py` | sem alterações: adequação, cotas legadas, risco/correlação/holdings avançados |
+| `comparador_renda_fixa.py` | sem alterações: saldo, tributos e equivalência; não revalidação legislativa nesta entrega |
+| `backtest.py` | sem alterações: backtest exploratório e pesos originais; não valida alocação múltipla com cotações reais |
+| `test_radar.py`, `test_radar_v31.py`, `test_radar_v32.py` | preservados |
+| `test_radar_v3.py` | apenas expectativa da versão atualizada |
+| `test_radar_v33.py` | novos testes de política, lotes, rateio, limites, RF, correlação, cotas, IPCA e pipeline |
+| `requirements.txt`, `.gitignore`, `.streamlit/config.toml`, `evidencias_oficiais.csv` | idênticos à base v3.2 |
 
-## Fontes verificadas na elaboração
+## Limitações / pendências
 
-Open Finance: esquema publicado em https://github.com/OpenBanking-Brasil/api-opendata-investments/blob/main/swagger.yaml (InvestmentsFixedIncomeBank, InvestmentsNoIdentificationFrequencyDistribution, investmentConditions), frequências e faixas, não ofertas. Cadastro CVM e informes: diretórios em README. B3 páginas individuais LFTS11, LFTB11 e B5P211 identificam nome do fundo e dizem que PL é atualização mensal, mas não foi imputada data a valores sem competência. Gestoras: https://www.investoetf.com/etf/lfts11/ e https://www.investoetf.com/etf/lftb11/; It Now B5P211 e IRFM11, BTG regulamento indicado no CSV. Lei 15.588/2026 texto Planalto, publicação 16/12, retificação 17/12, arts. 36, 38, 40 IV. Não foi realizado download de mercado no ambiente. Valores do CSV são dados documentais, não preenchimento de séries. Ver fontes linha a linha no próprio CSV.
-
-## Validação e decisão de entrega
-
-Todos os 72 testes locais passaram. Compilação sintática, manifesto, inventário e patch conferidos. O teste integrado é simulado; não há acesso a DNS BCB no ambiente, nem arch, yfinance, streamlit. Não executamos backtest real, nem afirmamos que todos os endpoints respondem, que haverá notas completas ou que a alocação será aprovada. A política de segurança pode deixar todos os Decision em branco. A versão é entregue para uso analítico e primeira validação online, sem exigir novo repositório. Limitações de modelos, projeção, impostos e riscos estão no README. Ainda não existe feed autenticado de ofertas BTG nem coleta completa de holdings/benchmark point-in-time; nenhuma dessas capacidades é apresentada como pronta.
+A suíte local passou; os testes são fixtures sintéticas, não cotações. Ambiente sem ARCH, Streamlit, yfinance, DNS de API BCB indisponível. Sem validação real do download de APIs, de ajuste ARCH, Streamlit, backtest, cobertura de fundamentos e disponibilidade dos produtos BTG. Não foram adicionadas cotações ou ofertas fixas ao código de produção. O universo permanece 18 ativos B3; não se acrescentou UCITS direto sem comprovação. A carteira proposta ainda pode ter capital pendente. A revisão não valida o desempenho dos pesos ou da estratégia de lotes, nem automatiza suitability profissional, controle global FGC, crédito bancário, liquidez efetiva ou holdings. Não considerar resultado como ordem de compra. Arquivo CONTEXTO_PROJETO.md mantém a continuidade do trabalho.
